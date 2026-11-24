@@ -277,6 +277,37 @@
       cabecera.appendChild(est);
     }
 
+    // Anthropic: la Admin API pide una clave Admin que se guarda en el host (nunca viaja aquí).
+    // Va también con la tarjeta en error: es justo el caso en que hace falta.
+    if (p.id === "anthropic") {
+      const llave = nodo("button", "ghost-btn card-key");
+      llave.type = "button";
+      llave.title = "Clave Admin de Anthropic";
+      llave.setAttribute("aria-label", "Clave Admin de Anthropic");
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("width", "11");
+      svg.setAttribute("height", "11");
+      svg.setAttribute("aria-hidden", "true");
+      for (const [tag, attrs] of [
+        ["circle", { cx: "4.5", cy: "8", r: "2.8" }],
+        ["path", { d: "M7.3 8H15M12.5 8v2.5M15 8v2" }],
+      ]) {
+        const parte = document.createElementNS(ns, tag);
+        for (const k of Object.keys(attrs)) parte.setAttribute(k, attrs[k]);
+        parte.setAttribute("fill", "none");
+        parte.setAttribute("stroke", "currentColor");
+        parte.setAttribute("stroke-width", "1.4");
+        svg.appendChild(parte);
+      }
+      llave.appendChild(svg);
+      llave.addEventListener("click", () => {
+        vscode.postMessage({ type: "anthropicKey" });
+      });
+      cabecera.appendChild(llave);
+    }
+
     const cuerpo = nodo("div", "card-body");
     cuerpo.hidden = !abierta;
     if (error) {

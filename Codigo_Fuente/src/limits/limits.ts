@@ -48,6 +48,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   deepseek: "DeepSeek",
   "opencode-go": "OpenCode Go",
   openai: "OpenAI",
+  anthropic: "Anthropic",
   "github-copilot": "GitHub Copilot",
   claude: "Claude",
 };
@@ -384,6 +385,172 @@ async function openaiLimits(at: number): Promise<ProviderLimits> {
     name: nameOf("openai"),
     status: "ok",
     windows: [{ id: "month", label: "Gasto del mes", used, limit: 0, unit: "usd" }],
+    updatedAt: at,
+  };
+}
+
+// ── Anthropic (Admin API) ───────────────────────────────────────────────────
+
+/** Clave Admin guardada en `secrets` por la extensión; vive solo en memoria y no se loguea. */
+let anthropicAdminKey = "";
+
+/**
+ * Fija (o borra) la clave Admin de Anthropic. Descarta lo cacheado de ese proveedor: con
+ * otra clave, el resultado y la sonda de soporte anteriores ya no valen.
+ */
+export function setAnthropicAdminKey(key: string | undefined): void {
+  anthropicAdminKey = (key ?? "").trim();
+  for (const k of [...resultCache.keys()]) {
+    if (k.startsWith("anthropic|")) {
+      resultCache.delete(k);
+      resultInFlight.delete(k);
+    }
+  }
+  supportCache.delete("anthropic");
+  supportInFlight.delete("anthropic");
+}
+
+function anthropicHeaders(key: string, beta?: string): Record<string, string> {
+  return {
+    "x-api-key": key,
+    "anthropic-version": "2023-06-01",
+    ...(beta ? { "anthropic-beta": beta } : {}),
+  };
+}
+
+function anthropicCostUrl(at: number, limit: number): string {
+  const start = encodeURIComponent(new Date(monthStartUtc(at)).toISOString());
+  return `https://api.anthropic.com/v1/organizations/cost_report?starting_at=${start}&bucket_width=1d&limit=${limit}`;
+}
+
+/**
+ * Gasto en USD de una página de `cost_report`. `amount` es un decimal en string y en
+ * CÉNTIMOS ("123.45" = 1,2345 USD). undefined si la forma no es la esperada.
+ */
+export function parseAnthropicCost(body: unknown): number | undefined {
+  const data = (body as Record<string, unknown> | undefined)?.data;
+  if (!Array.isArray(data)) {
+    return undefined;
+  }
+  let cents = 0;
+  for (const bucket of data) {
+    const results = (bucket as Record<string, unknown> | undefined)?.results;
+    if (!Array.isArray(results)) {
+      continue;
+    }
+    for (const r of results) {
+      const value = finiteNumber((r as Record<string, unknown> | undefined)?.amount);
+      if (value !== undefined) {
+        cents += value;
+      }
+    }
+  }
+  // Redondeo para que 123.45 + 76.55 dé 2, no 1.9999999999999998.
+  return Math.round(cents * 1e6) / 1e6 / 100;
+}
+
+/**
+ * Tope mensual en USD de `spend_limits`: el de la organización si está activo y tiene
+ * importe; si no, el del nivel de uso. `amount` va en céntimos como string entero y
+ * `null` significa sin tope. undefined = sin tope conocido.
+ */
+export function pickAnthropicMonthlyCap(body: unknown): number | undefined {
+  const data = (body as Record<string, unknown> | undefined)?.data;
+  if (!Array.isArray(data)) {
+    return undefined;
+  }
+  const capOf = (scope: string): number | undefined => {
+    for (const item of data) {
+      const o = item as Record<string, unknown> | undefined;
+      const type = (o?.scope as Record<string, unknown> | undefined)?.type;
+      if (!o || type !== scope || o.period !== "monthly" || o.is_enabled !== true) {
+        continue;
+      }
+      const cents = finiteNumber(o.amount);
+      if (cents !== undefined && cents > 0) {
+        return cents / 100;
+      }
+    }
+    return undefined;
+  };
+  return capOf("organization") ?? capOf("usage_tier");
+}
+
+/** Comprueba una clave Admin con una lectura mínima del informe de costes. */
+export async function checkAnthropicAdminKey(
+  key: string,
+  now = Date.now()
+): Promise<"ok" | "no" | "red"> {
+  try {
+    const res = await httpJson(anthropicCostUrl(now, 1), anthropicHeaders(key));
+    if (res.status === 200) {
+      return "ok";
+    }
+    return res.status === 401 || res.status === 403 ? "no" : "red";
+  } catch {
+    return "red";
+  }
+}
+
+/** Tope mensual si la beta de lectura de límites responde; cualquier fallo = sin tope. */
+async function anthropicCap(key: string): Promise<number | undefined> {
+  try {
+    const res = await httpJson(
+      "https://api.anthropic.com/v1/organizations/spend_limits?limit=100",
+      anthropicHeaders(key, "spend-limit-reads-2026-09-26")
+    );
+    return res.status === 200 ? pickAnthropicMonthlyCap(res.body) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function anthropicLimits(at: number): Promise<ProviderLimits> {
+  const admin = anthropicAdminKey;
+  // Sin clave Admin vale la del conector de opencode: una con scope de organización sirve.
+  const key = admin || (await readProviderKey("anthropic"));
+  if (!key) {
+    throw new Error("Sin clave de Anthropic.");
+  }
+  const headers = anthropicHeaders(key);
+  let used = 0;
+  let url: string | undefined = anthropicCostUrl(at, 31);
+  for (let page = 0; url && page < 3; page++) {
+    const res = await httpJson(url, headers);
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(
+        admin
+          ? "La clave Admin de Anthropic no es válida o no tiene permiso."
+          : "La clave de opencode no llega a la Admin API: pulsa la llave y pega una clave Admin (sk-ant-admin…)."
+      );
+    }
+    if (res.status !== 200) {
+      throw new Error(`Anthropic respondió ${res.status}.`);
+    }
+    const pageCost = parseAnthropicCost(res.body);
+    if (pageCost === undefined) {
+      throw new Error("Anthropic no devolvió gastos.");
+    }
+    used += pageCost;
+    const b = res.body as Record<string, unknown>;
+    const next = b.has_more === true && typeof b.next_page === "string" && b.next_page ? b.next_page : "";
+    url = next ? `${anthropicCostUrl(at, 31)}&page=${encodeURIComponent(next)}` : undefined;
+  }
+  const cap = await anthropicCap(key);
+  return {
+    id: "anthropic",
+    name: nameOf("anthropic"),
+    status: "ok",
+    windows: [
+      {
+        id: "month",
+        label: "Gasto del mes",
+        used,
+        limit: cap ?? 0,
+        unit: "usd",
+        resetsAt: monthEndUtc(at),
+      },
+    ],
     updatedAt: at,
   };
 }
@@ -1198,7 +1365,13 @@ async function hasGoConnection(): Promise<boolean> {
  * Proveedores con adaptador de límites: lista blanca de escrituras a `limitsProviders`.
  * `claude` no está a propósito: su tarjeta la pone el agente de sesión, no este ajuste.
  */
-export const LIMITS_ADAPTER_IDS = ["deepseek", "openai", "github-copilot", "opencode-go"] as const;
+export const LIMITS_ADAPTER_IDS = [
+  "deepseek",
+  "openai",
+  "anthropic",
+  "github-copilot",
+  "opencode-go",
+] as const;
 
 /**
  * Lista nueva de `opencodeAgents.limitsProviders` con `id` añadido o quitado:
@@ -1252,9 +1425,12 @@ export async function supportsLimits(id: string, api?: OpencodeApi): Promise<boo
   if (running) {
     return running;
   }
-  const probe = probeSupport(id, api).then((value) => {
-    supportCache.set(id, { at: Date.now(), value });
-    supportInFlight.delete(id);
+  const probe: Promise<boolean> = probeSupport(id, api).then((value) => {
+    // Si `setAnthropicAdminKey` descartó esta sonda, su valor es de la clave vieja.
+    if (supportInFlight.get(id) === probe) {
+      supportCache.set(id, { at: Date.now(), value });
+      supportInFlight.delete(id);
+    }
     return value;
   });
   supportInFlight.set(id, probe);
@@ -1265,6 +1441,9 @@ async function probeSupport(id: string, api?: OpencodeApi): Promise<boolean> {
   try {
     if (id === "deepseek" || id === "openai") {
       return (await readProviderKey(id)) !== "";
+    }
+    if (id === "anthropic") {
+      return anthropicAdminKey !== "" || (await readProviderKey("anthropic")) !== "";
     }
     if (id === "github-copilot") {
       const access = await readAuthField("github-copilot", "access");
@@ -1317,6 +1496,8 @@ async function limitsFor(
         return await deepseekLimits(now);
       case "openai":
         return await openaiLimits(now);
+      case "anthropic":
+        return await anthropicLimits(now);
       case "github-copilot":
         return await copilotLimits(now);
       case "opencode-go":
@@ -1355,9 +1536,12 @@ export async function collectLimits(
         return running;
       }
       // `limitsFor` no rechaza nunca: el .then siempre limpia la entrada en vuelo.
-      const probe = limitsFor(id, opts.goPlan, now, opts.api).then((value) => {
-        resultCache.set(key, { at: Date.now(), value });
-        resultInFlight.delete(key);
+      const probe: Promise<ProviderLimits> = limitsFor(id, opts.goPlan, now, opts.api).then((value) => {
+        // Si `setAnthropicAdminKey` descartó esta petición, su resultado es de la clave vieja.
+        if (resultInFlight.get(key) === probe) {
+          resultCache.set(key, { at: Date.now(), value });
+          resultInFlight.delete(key);
+        }
         return value;
       });
       resultInFlight.set(key, probe);

@@ -28,6 +28,8 @@ export class LimitsController {
     private readonly onReady: () => void,
     private readonly onRefresh: () => void,
     private readonly onSetGoPlan: (plan: "go" | "go-plus") => void,
+    /** Botón llave de la tarjeta Anthropic: el host pide y guarda la clave Admin. */
+    private readonly onAnthropicKey: () => void,
     /** La webview vigente se ha cerrado: el host apaga aquí su temporizador de sondeo. */
     private readonly onDispose: () => void,
     private readonly state: vscode.Memento
@@ -62,6 +64,9 @@ export class LimitsController {
       if (message.plan === "go" || message.plan === "go-plus") {
         this.onSetGoPlan(message.plan);
       }
+    }
+    if (message?.type === "anthropicKey") {
+      this.onAnthropicKey();
     }
     if (message?.type === "collapse") {
       const id = message.id;

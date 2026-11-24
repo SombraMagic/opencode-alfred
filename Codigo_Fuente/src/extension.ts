@@ -99,10 +99,12 @@ import { RadarService } from "./radar/service";
 import { ProjectExplorerPanel } from "./panels/projectExplorerPanel";
 import { LimitsController } from "./panels/limitsPanel";
 import {
+  checkAnthropicAdminKey,
   collectLimits,
   LIMITS_ADAPTER_IDS,
   repaintIfLatest,
   sanitizeLimitsIds,
+  setAnthropicAdminKey,
   supportsLimits,
   supportsLimitsCached,
   withLimitsProvider,
@@ -534,6 +536,7 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     () => void refreshLimits(true),
     (plan) => void setGoPlan(plan),
+    () => void askAnthropicAdminKey(),
     () => {
       limitsViewOpen = false;
       stopLimitsTimer();
@@ -750,8 +753,51 @@ export function activate(context: vscode.ExtensionContext): void {
     },
   });
 
+  const ANTHROPIC_ADMIN_KEY = "opencodeAgents.limits.anthropicAdminKey";
+  // La clave Admin se lee de `secrets` al activar; el primer sondeo espera a tenerla.
+  const anthropicKeyReady: Promise<void> = Promise.resolve(context.secrets.get(ANTHROPIC_ADMIN_KEY)).then(
+    (key) => setAnthropicAdminKey(key),
+    () => undefined
+  );
+
+  /**
+   * Botón llave de la tarjeta Anthropic: pide la clave Admin, la valida con el informe
+   * de costes y la guarda en `secrets`. Vacío borra la guardada. La clave no se loguea
+   * ni viaja al webview.
+   */
+  async function askAnthropicAdminKey(): Promise<void> {
+    const value = await vscode.window.showInputBox({
+      password: true,
+      prompt: "Clave Admin de Anthropic (se guarda en el almacén de secretos). Vacío: borrar la guardada.",
+      placeHolder: "sk-ant-admin…",
+      ignoreFocusOut: true,
+    });
+    // Cancelado: no se toca nada.
+    if (value === undefined) {
+      return;
+    }
+    const secret = value.trim();
+    if (secret) {
+      const status = await checkAnthropicAdminKey(secret);
+      if (status !== "ok") {
+        void vscode.window.showErrorMessage(
+          status === "no"
+            ? "La clave Admin de Anthropic no es válida o no tiene permiso. No se ha guardado."
+            : "No se pudo consultar Anthropic. La clave no se ha guardado."
+        );
+        return;
+      }
+      await context.secrets.store(ANTHROPIC_ADMIN_KEY, secret);
+    } else {
+      await context.secrets.delete(ANTHROPIC_ADMIN_KEY);
+    }
+    setAnthropicAdminKey(secret || undefined);
+    void refreshLimits(true);
+  }
+
   async function refreshLimits(force = false): Promise<void> {
     const agent = sessionAgent;
+    await anthropicKeyReady;
     const providers = await collectLimits(limitsViewIds(), {
       goPlan: goPlanSetting(),
       force,

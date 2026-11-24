@@ -231,6 +231,7 @@ export class VozPanel {
         break;
       case "refresh":
       case "setGoPlan":
+      case "anthropicKey":
       case "collapse":
         this.limitsCtl.handle(msg);
         break;
