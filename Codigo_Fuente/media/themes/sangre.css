@@ -1,0 +1,161 @@
+/* Tema Sangre y acero — oscuro, rojo sangre y acero pulido: una armería a la luz de una fragua apagada.
+   El atributo lo pone media/theme.js en el <body>. Define TODAS las variables
+   que usa la app, no solo las que cambian, para no heredar la paleta de alfred.css.
+
+   Dualidad: el acero frío es la información (--neon) y el rojo sangre es el énfasis o la
+   alerta (--magenta, --danger). Contrastes WCAG calculados sobre --bg (#0b0507) y,
+   entre paréntesis, sobre --bg-raised (#1e1014).
+
+   OJO: aquí NO se toca body::before. La textura la gobierna media/theme/base.css
+   con --texture-opacity/--texture-tint, y media/pizarra.css, media/imageGen.css y
+   media/chatbot.css lo apagan con `body::before { content: none; }` para que las
+   capturas salgan limpias. La capa propia del tema va en `::after`, y esos tres
+   paneles también la apagan con `body[data-theme]::after { content: none; }`. */
+
+body[data-theme="sangre"] {
+  --bg: #0b0507;
+  --bg-soft: #140a0d;
+  --bg-raised: #1e1014;
+  --line: rgba(198, 209, 220, 0.22);
+  --line-soft: rgba(198, 209, 220, 0.11);
+  --text: #ece4e6;              /* 16,2:1 (14,8), hueso cálido */
+  --text-dim: #8d7b81;          /* 5,1:1 (4,6); solo estado apagado (:disabled, .off, placeholder, —) */
+  --text-soft: color-mix(in srgb, var(--text) 78%, transparent);
+  --neon: #c6d1dc;              /* 13,0:1 (11,9), acero pulido */
+  --neon-dim: rgba(198, 209, 220, 0.45);
+  --magenta: #ff3d4d;           /* 5,8:1 (5,3), rojo sangre */
+  --amber: #ff8a4a;             /* 8,6:1 (7,9), naranja brasa */
+  --green: #4fd38f;             /* 10,6:1 (9,7) */
+  --matrix: #c01f2f;            /* lluvia roja del ecualizador (gráfico, no texto) */
+  --violet: #b48cff;            /* 7,8:1 (7,1) */
+  --azure: #7fb3ff;             /* 9,4:1 (8,6) */
+  --lime: #c9dd5a;              /* 13,4:1 (12,3) */
+  --teal: #3ccdc0;              /* 10,3:1 (9,4) */
+  --danger: #ff2e3f;            /* 5,5:1 (5,0) */
+  --danger-dim: rgba(255, 46, 63, 0.25);
+  --on-accent: #0b0507;
+  --texture-opacity: 1;
+  --texture-tint: rgba(255, 30, 50, 0.07);
+  --mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+
+  color-scheme: dark;
+}
+
+/* ── Visor: decoración propia del tema ─────────────────────
+   Solo adornos (background, box-shadow, text-shadow, border-image, border-color,
+   outline): ni tipografías, ni tamaños, ni márgenes, ni estructura. Sin filtros
+   ni backdrop-filter. */
+
+/* Capa fija: viñeta de sangre hacia las esquinas, un brillo frío de acero arriba y
+   acero cepillado (líneas horizontales de 1 px casi invisibles). z-index 9, por
+   debajo de las scanlines (10), sin capturar el puntero. */
+body[data-theme="sangre"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(198, 209, 220, 0.07), transparent 55%),
+    repeating-linear-gradient(0deg, rgba(198, 209, 220, 0.025) 0, rgba(198, 209, 220, 0.025) 1px, transparent 1px, transparent 3px),
+    radial-gradient(ellipse at 50% 50%, transparent 50%, rgba(70, 4, 12, 0.38) 82%, rgba(40, 0, 6, 0.6) 100%);
+  pointer-events: none;
+  z-index: 9;
+}
+
+/* Cabecera: filete inferior de acero a sangre y un brillo pulido horizontal
+   (claro-oscuro-claro) muy sutil. El border-image solo pinta el borde inferior,
+   el único que existe. */
+body[data-theme="sangre"] .hud-header {
+  border-image: linear-gradient(90deg, #c6d1dc, rgba(198, 209, 220, 0.3) 50%, #ff2e3f) 1;
+  background:
+    linear-gradient(90deg, rgba(198, 209, 220, 0.07), rgba(198, 209, 220, 0.01) 50%, rgba(198, 209, 220, 0.07));
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.7);
+}
+
+/* Piloto: doble halo rojo sangre. */
+body[data-theme="sangre"] .hud-dot {
+  box-shadow:
+    0 0 6px rgba(255, 46, 63, 0.9),
+    0 0 14px rgba(255, 46, 63, 0.4);
+}
+
+body[data-theme="sangre"] .hud-title {
+  text-shadow:
+    0 0 8px var(--neon-dim),
+    0 0 18px rgba(198, 209, 220, 0.16);
+}
+
+/* Botones y chips: bisel de acero cepillado (luz arriba, sombra abajo). Sin
+   background aquí: pisaría el fondo de los estados encendidos de cada panel
+   (.chip.on de claudeAgent.css tiene menos especificidad que esta regla). En hover,
+   rojo translúcido y halo, salvo apagados (:disabled) y encendidos (.on): esos fondos los
+   ponen los paneles con menos especificidad. Al pulsar, hundido. Los colores los sigue
+   mandando theme/ui.css. */
+body[data-theme="sangre"] .ghost-btn,
+body[data-theme="sangre"] .chip {
+  box-shadow:
+    inset 0 1px 0 rgba(230, 238, 246, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65);
+}
+
+body[data-theme="sangre"] .ghost-btn:hover:not(:disabled):not(.on) {
+  background: rgba(255, 46, 63, 0.10);
+  box-shadow:
+    inset 0 1px 0 rgba(230, 238, 246, 0.2),
+    0 0 8px rgba(255, 46, 63, 0.4);
+}
+
+body[data-theme="sangre"] .ghost-btn:active {
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+/* Estados: verde activo, ámbar ocupado, rojo error. Con un halo leve. */
+body[data-theme="sangre"] .chip.on {
+  box-shadow: inset 0 0 6px rgba(79, 211, 143, 0.18), 0 0 4px rgba(79, 211, 143, 0.2);
+}
+
+body[data-theme="sangre"] .hud-status {
+  background: rgba(198, 209, 220, 0.05);
+}
+
+body[data-theme="sangre"] .hud-status.busy {
+  box-shadow: 0 0 6px rgba(255, 138, 74, 0.3);
+}
+
+body[data-theme="sangre"] .hud-status.ok {
+  box-shadow: 0 0 6px rgba(79, 211, 143, 0.3);
+}
+
+body[data-theme="sangre"] .hud-status.error {
+  background: var(--danger-dim);
+  box-shadow: 0 0 10px rgba(255, 46, 63, 0.55);
+}
+
+/* Interruptor: pista hundida en acero oscuro; encendido, con halo rojo. La forma
+   la decide theme/ui.css. */
+body[data-theme="sangre"] .switch-track {
+  background: var(--bg);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.85),
+    inset 0 -1px 0 rgba(198, 209, 220, 0.14);
+}
+
+body[data-theme="sangre"] .switch.on .switch-track {
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.85),
+    0 0 7px rgba(255, 46, 63, 0.45);
+}
+
+/* Barra de desplazamiento: pulgar de acero pulido. La variante horizontal gira
+   el degradado (en 6 px, uno vertical se lee como suciedad). */
+body[data-theme="sangre"] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #c6d1dc 0%, #6f7c8a 55%, #3a424c 100%);
+}
+
+body[data-theme="sangre"] ::-webkit-scrollbar-thumb:horizontal {
+  background: linear-gradient(90deg, #c6d1dc 0%, #6f7c8a 55%, #3a424c 100%);
+}
+
+body[data-theme="sangre"] ::selection {
+  background: rgba(255, 46, 63, 0.40);
+  color: #ffffff;
+}

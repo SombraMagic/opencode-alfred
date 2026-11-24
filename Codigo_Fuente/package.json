@@ -373,13 +373,15 @@
             "alfred",
             "manoli",
             "steampunk",
-            "centinela"
+            "centinela",
+            "sangre"
           ],
           "enumDescriptions": [
             "Tema Alfred: HUD oscuro, el aspecto de siempre.",
             "Tema Manoli: grises claros y tonos pastel.",
             "Tema Steampunk: latón, cobre y vapor sobre fondo oscuro.",
-            "Tema Centinela: cobalto y señal roja, HUD táctico de centro de mando."
+            "Tema Centinela: cobalto y señal roja, HUD táctico de centro de mando.",
+            "Tema Sangre y acero: rojo sangre oscuro y acero pulido."
           ],
           "default": "alfred",
           "scope": "window",

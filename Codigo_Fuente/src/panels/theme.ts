@@ -1,15 +1,16 @@
 import * as vscode from "vscode";
 
 /**
- * Estilo visual de Alfred. El ajuste `opencodeAgents.theme` decide entre cuatro
+ * Estilo visual de Alfred. El ajuste `opencodeAgents.theme` decide entre cinco
  * paletas: `alfred` (HUD oscuro, el de siempre), `manoli` (grises claros y
- * tonos pastel), `steampunk` (latón, cobre y vapor sobre fondo oscuro) y
- * `centinela` (cobalto y señal roja, HUD táctico). Este
+ * tonos pastel), `steampunk` (latón, cobre y vapor sobre fondo oscuro),
+ * `centinela` (cobalto y señal roja, HUD táctico) y `sangre` (rojo sangre
+ * oscuro y acero pulido). Este
  * módulo no guarda estado: solo lee el ajuste y arma el HTML de las hojas y
  * del script que lo aplican en cada webview.
  */
 
-export type ThemeId = "alfred" | "manoli" | "steampunk" | "centinela";
+export type ThemeId = "alfred" | "manoli" | "steampunk" | "centinela" | "sangre";
 
 export interface ThemeInfo {
   id: ThemeId;
@@ -22,10 +23,11 @@ export const THEMES: readonly ThemeInfo[] = [
   { id: "manoli", label: "Tema Manoli", description: "Grises claros y tonos pastel." },
   { id: "steampunk", label: "Tema Steampunk", description: "Latón, cobre y vapor sobre fondo oscuro." },
   { id: "centinela", label: "Tema Centinela", description: "Cobalto y señal roja: HUD táctico de centro de mando." },
+  { id: "sangre", label: "Tema Sangre y acero", description: "Rojo sangre oscuro y acero pulido: énfasis carmesí sobre granate casi negro." },
 ];
 
 export function isThemeId(value: unknown): value is ThemeId {
-  return value === "alfred" || value === "manoli" || value === "steampunk" || value === "centinela";
+  return value === "alfred" || value === "manoli" || value === "steampunk" || value === "centinela" || value === "sangre";
 }
 
 /** Tema vigente según el ajuste; un valor raro cae a `alfred`. */
@@ -34,7 +36,7 @@ export function currentTheme(): ThemeId {
   return isThemeId(value) ? value : "alfred";
 }
 
-/** Hojas en el orden obligatorio: los cuatro temas, la base, la UI, el panel y sus extras. */
+/** Hojas en el orden obligatorio: las cinco hojas de tema, la base, la UI, el panel y sus extras. */
 export function themeLinks(
   extensionUri: vscode.Uri,
   webview: vscode.Webview,
@@ -48,6 +50,7 @@ export function themeLinks(
     "themes/manoli.css",
     "themes/steampunk.css",
     "themes/centinela.css",
+    "themes/sangre.css",
     "theme/base.css",
     "theme/ui.css",
     ...panelCss,
