@@ -374,14 +374,16 @@
             "manoli",
             "steampunk",
             "centinela",
-            "sangre"
+            "sangre",
+            "noche"
           ],
           "enumDescriptions": [
             "Tema Alfred: HUD oscuro, el aspecto de siempre.",
             "Tema Manoli: grises claros y tonos pastel.",
             "Tema Steampunk: latón, cobre y vapor sobre fondo oscuro.",
             "Tema Centinela: cobalto y señal roja, HUD táctico de centro de mando.",
-            "Tema Sangre y acero: rojo sangre oscuro y acero pulido."
+            "Tema Sangre y acero: rojo sangre oscuro y acero pulido.",
+            "Tema Noche: oscuro plano, a juego con el tema Dark 2026 de VS Code."
           ],
           "default": "alfred",
           "scope": "window",

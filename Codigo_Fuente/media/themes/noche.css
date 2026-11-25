@@ -1,0 +1,187 @@
+/* Tema Noche — plano y sobrio, a juego con el tema de color «Dark 2026» de VS Code:
+   grises neutros, acento azul, sin neones ni texturas.
+   El atributo lo pone media/theme.js en el <body>. Define TODAS las variables
+   que usa la app, no solo las que cambian, para no heredar la paleta de alfred.css.
+
+   --neon es aquí el GRIS del foreground (#bfbfbf), no un azul: en Alfred es el color
+   estructural de bordes, tintes (color-mix) y halos (box-shadow con --neon-dim) en casi
+   todas las hojas, y con un azul ahí todo quedaba neón. Dark 2026 usa gris para bordes y
+   estados (activityBar.activeBorder #bfbfbf, list.hoverBackground #FFFFFF14) y el azul solo
+   en el botón principal (#297AA0), el foco (#3994BC) y los enlaces (#48A0C7); por eso
+   esos tres azules se ponen a mano más abajo, no por token.
+
+   Los colores salen de `2026-dark.json` de la instalación de VS Code (el mismo que
+   incluye Dark Modern). Excepciones: --text-dim (#7f8081; VS Code usa #555555, que da
+   2,5:1) y --teal, que Dark 2026 no tiene: #5BC0BE, elegido para distinguirse de
+   --neon y --azure (las tres barras de la cuadrícula de Contexto).
+   Contrastes WCAG calculados sobre --bg (#121314) y, entre paréntesis, sobre
+   --bg-raised (#202122). --text-dim es solo para estado apagado.
+
+   OJO: aquí NO se toca body::before. La textura la gobierna media/theme/base.css
+   con --texture-opacity/--texture-tint; con --texture-opacity: 0 queda apagada (Dark
+   2026 es plano). Este tema no lleva capa propia en ::after. */
+
+body[data-theme="noche"] {
+  --bg: #121314;
+  --bg-soft: #191A1B;
+  --bg-raised: #202122;
+  --line: #333536;
+  --line-soft: #2A2B2C;
+  --text: #bfbfbf;              /* 10,1:1 (8,8) */
+  --text-dim: #7f8081;          /* 4,7:1 (4,1); solo estado apagado (:disabled, .off, placeholder, —) */
+  --text-soft: #8C8C8C;         /* 5,5:1 (4,8), descriptionForeground */
+  --neon: #bfbfbf;              /* 10,1:1 (8,8), foreground */
+  --neon-dim: rgba(191, 191, 191, 0.35);
+  --magenta: #AD80D7;           /* 6,1:1 (5,3), charts.purple */
+  --amber: #e5ba7d;             /* 10,3:1 (8,9), gitDecoration.modified */
+  --green: #73c991;             /* 9,3:1 (8,1), gitDecoration.added */
+  --matrix: #3994BC;            /* lluvia del ecualizador (gráfico, no texto) */
+  --violet: #BF9AE8;            /* 8,0:1 (6,9) */
+  --azure: #57A3F8;             /* 7,1:1 (6,1), charts.blue */
+  --lime: #86CF86;              /* 10,0:1 (8,7), charts.green */
+  --teal: #5BC0BE;              /* 8,6:1 (7,5) */
+  --danger: #f48771;            /* 7,6:1 (6,6), errorForeground */
+  --danger-dim: rgba(244, 135, 113, 0.25);
+  /* Texto sobre fondo de acento (button.primary con --neon, .badge.working con --amber):
+     #121314 da 6,3:1 sobre --neon y 10,3:1 sobre --amber; #FFFFFF, 2,9:1 y 1,8:1. */
+  --on-accent: #121314;
+  --texture-opacity: 0;
+  --texture-tint: rgba(255, 255, 255, 0.03);
+  --mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+
+  color-scheme: dark;
+}
+
+/* ── Decoración propia del tema ────────────────────────────
+   Solo adornos planos (background, box-shadow, text-shadow, border-color, color):
+   ni tipografías, ni tamaños, ni márgenes, ni estructura. Sin filtros. */
+
+/* Cabecera: sin degradados ni halos, solo un filete suave. */
+body[data-theme="noche"] .hud-header {
+  border-color: var(--line-soft);
+}
+
+/* Piloto y título: sin el halo de neón de theme/ui.css; el punto, azul de acento
+   (#3994BC, el del indicador de VS Code). */
+body[data-theme="noche"] .hud-dot {
+  background: #3994BC;
+  box-shadow: none;
+}
+
+body[data-theme="noche"] .hud-title {
+  text-shadow: none;
+}
+
+/* Botones y chips: sin biseles y sin background en la regla base (pisaría
+   .chip.on de claudeAgent.css, que tiene menos especificidad). El hover aplica
+   solo a los que no están apagados (:disabled) ni encendidos (.on): esos fondos
+   los ponen los paneles. Es list.hoverBackground (#FFFFFF14). */
+body[data-theme="noche"] .ghost-btn:hover:not(:disabled):not(.on) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Interruptor como el de VS Code. Apagado: pista #242526, borde #707070 y pulgar
+   #8C8C8C. Encendido: pista y borde #297AA0 (button.background) y pulgar blanco, sin
+   halo. Va por encima de theme/ui.css (el .switch.on verde). */
+body[data-theme="noche"] .switch-track {
+  background: #242526;
+  border-color: #707070;
+  box-shadow: none;
+}
+
+body[data-theme="noche"] .switch-thumb {
+  background: #8C8C8C;
+}
+
+body[data-theme="noche"] .switch.on .switch-track {
+  background: #297AA0;
+  border-color: #297AA0;
+}
+
+body[data-theme="noche"] .switch.on .switch-thumb {
+  background: #ffffff;
+  box-shadow: none;
+}
+
+/* Enlaces: textLink.foreground (#48A0C7). Gana a `.hint a` de editor.css (0,1,1). */
+body[data-theme="noche"] a {
+  color: #48A0C7;
+}
+
+/* Lanzador de sesión (control.css:61, explorer.css:116): el botón principal de VS Code,
+   button.background #297AA0 con texto blanco; hover #2B7DA3. Sin halo. El svg y
+   #agent-label heredan el color. */
+body[data-theme="noche"] .session-btn {
+  background: #297AA0;
+  border-color: #297AA0;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+body[data-theme="noche"] .session-btn:hover,
+body[data-theme="noche"] .session-btn:focus-visible {
+  background: #2B7DA3;
+  border-color: #2B7DA3;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+/* Botones de icono encendidos: sin halo. Con --neon gris queda fondo gris al
+   22 % y borde #bfbfbf, el botón activo de VS Code. */
+body[data-theme="noche"] .icon-btn.on,
+body[data-theme="noche"] .icon-btn.on:hover,
+body[data-theme="noche"] .icon-btn.on:focus-visible,
+body[data-theme="noche"] .assign-btn.on,
+body[data-theme="noche"] .assign-btn.on:hover,
+body[data-theme="noche"] .assign-btn.on:focus-visible {
+  box-shadow: none;
+}
+
+/* Dictado: ENVIAR y micro planos (bg-raised, borde --line) en vez del bisel de neón.
+   Se excluye la escucha (.listening / :active, magenta): es estado semántico. El
+   transform del hover no se toca. */
+body[data-theme="noche"] .send-btn,
+body[data-theme="noche"] .mic:not(.listening):not(:active) {
+  background: var(--bg-raised);
+  border-color: var(--line);
+  color: var(--text);
+  box-shadow: none;
+}
+
+body[data-theme="noche"] .send-btn:hover,
+body[data-theme="noche"] .mic:hover:not(.listening):not(:active) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: #bfbfbf;
+  color: var(--text);
+  box-shadow: none;
+}
+
+/* Foco del bloc y arrastre encima: focusBorder #3994BCB3, sin halo. */
+body[data-theme="noche"] #nota:focus,
+body[data-theme="noche"] .note.dragging #nota {
+  border-color: rgba(57, 148, 188, 0.70);
+  box-shadow: none;
+}
+
+/* Halos de panel.css (config-btn, speak-btn, tiradores de los deslizadores). */
+body[data-theme="noche"] .config-btn:hover,
+body[data-theme="noche"] .speak-btn:hover,
+body[data-theme="noche"] input[type="range"]::-webkit-slider-thumb,
+body[data-theme="noche"] input[type="range"]::-moz-range-thumb {
+  box-shadow: none;
+}
+
+/* Barra de desplazamiento: scrollbarSlider.background de VS Code. */
+body[data-theme="noche"] ::-webkit-scrollbar-thumb {
+  background: rgba(168, 169, 170, 0.52);
+}
+
+body[data-theme="noche"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(168, 169, 170, 0.56);
+}
+
+/* editor.selectionBackground (#276782dd). */
+body[data-theme="noche"] ::selection {
+  background: rgba(39, 103, 130, 0.87);
+  color: #ffffff;
+}
