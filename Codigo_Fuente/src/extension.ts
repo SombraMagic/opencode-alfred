@@ -171,6 +171,7 @@ import {
   setCodexItem,
 } from "./providers/codex";
 import { findTable, setValue } from "./providers/toml";
+import { abrirTerminalExterna } from "./terminal/external";
 
 let voicePanel: VozPanel | undefined;
 let dictado: VozDictado | undefined;
@@ -3789,9 +3790,20 @@ export function activate(context: vscode.ExtensionContext): void {
       case "openLastSession": {
         await closeStarterTabs();
         await pruneEmptyGroups();
+        // Mayús+clic: sesión nueva en una consola de Windows aparte, sin mirar las integradas.
+        const externa = action.external === true;
+        if (externa) {
+          try {
+            abrirTerminalExterna(sessionAgent, projectRoot() || undefined);
+          } catch (err) {
+            void vscode.window.showWarningMessage(err instanceof Error ? err.message : String(err));
+            return;
+          }
+        }
         // Con la terminal del agente ya abierta, el botón solo la trae al frente.
-        const live =
-          sessionAgent === "claude"
+        const live = externa
+          ? undefined
+          : sessionAgent === "claude"
             ? claudeTerminal(claudeLiveSessions(projectRoot()))
             : runningTerminal(sessionAgent);
         if (live) {
@@ -3800,13 +3812,15 @@ export function activate(context: vscode.ExtensionContext): void {
         }
         // Sesión nueva, no la última: el CLI a secas, en el grupo activo. No pasa por
         // `openTerminal`: esa adopta una terminal viva y no lanzaría el comando.
-        const terminal = vscode.window.createTerminal({
-          name: sessionAgent,
-          cwd: projectRoot() || undefined,
-          location: { viewColumn: vscode.ViewColumn.Active },
-        });
-        terminal.show();
-        terminal.sendText(sessionAgent);
+        if (!externa) {
+          const terminal = vscode.window.createTerminal({
+            name: sessionAgent,
+            cwd: projectRoot() || undefined,
+            location: { viewColumn: vscode.ViewColumn.Active },
+          });
+          terminal.show();
+          terminal.sendText(sessionAgent);
+        }
         // El árbol de sesiones, a la derecha de la terminal recién abierta.
         if (sessionAgent === "opencode" || sessionAgent === "claude") {
           // El panel es singleton: el agente se mira al llamar, no al abrir.

@@ -44,7 +44,9 @@ function parseAction(raw: unknown): ExplorerAction | undefined {
         ? { type: "cycleAgent", delta: action.delta }
         : undefined;
     case "openLastSession":
-      return { type: "openLastSession" };
+      return action.external === true
+        ? { type: "openLastSession", external: true }
+        : { type: "openLastSession" };
     case "openConnectors":
       return { type: "openConnectors" };
     case "openMenteLocal":
@@ -173,7 +175,7 @@ ${themeLinks(this.extensionUri, webview, ["explorer.css", "control.css"])}
     <div class="mando-row">
       <div class="session-group">
         <button id="agent-prev" class="agent-arrow" type="button" title="Agente anterior" aria-label="Agente anterior" disabled>‹</button>
-        <button id="btn-session" class="ghost-btn session-btn" type="button" title="Abrir o enfocar la terminal del agente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 24H2V0h20zM17 4.8H7v14.4h10z" fill-rule="evenodd" clip-rule="evenodd"></path></svg><span id="agent-label" hidden>OPEN</span></button>
+        <button id="btn-session" class="ghost-btn session-btn" type="button" title="Abrir o enfocar la terminal del agente · Mayús+clic: en una terminal externa"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 24H2V0h20zM17 4.8H7v14.4h10z" fill-rule="evenodd" clip-rule="evenodd"></path></svg><span id="agent-label" hidden>OPEN</span></button>
         <button id="agent-next" class="agent-arrow" type="button" title="Agente siguiente" aria-label="Agente siguiente" disabled>›</button>
       </div>
       <button id="btn-connectors" class="icon-btn" type="button" title="Conectores de opencode" aria-label="Conectores de opencode" disabled><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg></button>

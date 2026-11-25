@@ -52,7 +52,7 @@
     const etiqueta =
       "Abrir o enfocar la terminal de " +
       (AGENT_NAMES[data.sessionAgent] || nombre || "la sesión");
-    el.session.title = etiqueta + "; las flechas cambian de agente";
+    el.session.title = etiqueta + "; las flechas cambian de agente · Mayús+clic: en una terminal externa";
     el.session.setAttribute("aria-label", etiqueta);
     const cycle = Array.isArray(data.sessionAgents) && data.sessionAgents.length > 1;
     el.agentPrev.disabled = !cycle;
@@ -94,7 +94,9 @@
       : "Generador de imágenes";
   }
 
-  el.session.addEventListener("click", () => act({ type: "openLastSession" }));
+  el.session.addEventListener("click", (e) =>
+    act({ type: "openLastSession", external: e.shiftKey === true })
+  );
   el.agentPrev.addEventListener("click", () => act({ type: "cycleAgent", delta: -1 }));
   el.agentNext.addEventListener("click", () => act({ type: "cycleAgent", delta: 1 }));
   el.connectors.addEventListener("click", () => act({ type: "openConnectors" }));

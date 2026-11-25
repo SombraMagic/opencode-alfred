@@ -57,7 +57,7 @@ export interface ExplorerData {
 
 export type ExplorerAction =
   | { type: "editInstructions"; scope: ExplorerScope }
-  | { type: "openLastSession" }
+  | { type: "openLastSession"; external?: boolean }
   | { type: "createAgent"; mode: "primary" | "subagent" }
   | { type: "editAgent"; name: string; scope: ExplorerScope | "builtin" }
   | { type: "activateAgent"; name: string }
