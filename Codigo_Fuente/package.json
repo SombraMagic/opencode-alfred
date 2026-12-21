@@ -458,9 +458,10 @@
           "enum": [
             "sapi",
             "whisper",
+            "parakeet",
             "nube"
           ],
-          "description": "Motor de voz a texto. 'sapi' usa el reconocedor de Windows sin conexión."
+          "description": "Motor de voz a texto. 'sapi' usa el reconocedor de Windows sin conexión; 'parakeet' es Parakeet TDT v3 local (la primera vez descarga ~650 MB)."
         },
         "voz.dictado.language": {
           "type": "string",

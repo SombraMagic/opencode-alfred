@@ -11,12 +11,15 @@
  * de 16 kHz mono, que es justo lo que esperan.
  */
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mixToMono, noiseFloorDb, denoiseWav, startRecording, wavOf, wavToPcm, type Recorder } from "./core/index.js";
 
-export type SttEngine = "sapi" | "whisper" | "nube";
+export type SttEngine = "sapi" | "whisper" | "parakeet" | "nube";
 
 /** Endpoint de la nube por defecto (compatible con OpenAI). */
 export const CLOUD_URL_DEFAULT = "https://api.openai.com/v1/audio/transcriptions";
@@ -27,6 +30,7 @@ export const KEY_SECRET = "voz.dictado.apiKey";
 export const STT_ENGINES: Array<{ id: SttEngine; label: string; hint: string }> = [
   { id: "sapi", label: "Windows (SAPI)", hint: "Gratis, local, inmediato." },
   { id: "whisper", label: "Whisper local", hint: "Local. Se descarga una vez." },
+  { id: "parakeet", label: "Parakeet (local)", hint: "Local, la mejor opción sin nube. La primera vez descarga ~650 MB." },
   { id: "nube", label: "Nube (OpenAI)", hint: "La mejor precisión. Necesita clave." },
 ];
 
@@ -414,6 +418,105 @@ function whisperLanguage(language: string): string {
     pt: "portuguese",
   };
   return names[language.slice(0, 2).toLowerCase()] ?? "spanish";
+}
+
+// ── Parakeet local (sherpa-onnx) ────────────────────────────────────────────
+
+const PARAKEET_URL = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/main/";
+const PARAKEET_FILES: Array<[string, number]> = [
+  ["encoder.int8.onnx", 653312901],
+  ["decoder.int8.onnx", 11845274],
+  ["joiner.int8.onnx", 6355277],
+  ["tokens.txt", 93939],
+];
+
+let parakeetRec: any;
+
+/** Instala sherpa-onnx-node, descarga el modelo y devuelve el reconocedor (cacheado). */
+export async function loadParakeet(dir: string, onLog: (message: string) => void): Promise<any> {
+  if (parakeetRec) return parakeetRec;
+  mkdirSync(join(dir, "model"), { recursive: true });
+
+  if (!existsSync(join(dir, "node_modules", "sherpa-onnx-node")) || !existsSync(join(dir, "node_modules", "sherpa-onnx-win-x64"))) {
+    onLog("Instalando Parakeet (una sola vez)…");
+    // Sin package.json propio, npm podría instalar en una carpeta ancestro.
+    if (!existsSync(join(dir, "package.json"))) writeFileSync(join(dir, "package.json"), "{}");
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        process.env.ComSpec ?? "cmd.exe",
+        ["/c", "npm", "install", "sherpa-onnx-node", "--no-audit", "--no-fund", "--loglevel=error"],
+        { cwd: dir, windowsHide: true, timeout: 10 * 60 * 1000 },
+        (err, _out, stderr) => {
+          if (err) reject(new Error(`No se pudo instalar Parakeet: ${String(stderr).slice(0, 300)}`));
+          else resolve();
+        },
+      );
+    });
+  }
+
+  for (const [name, size] of PARAKEET_FILES) {
+    const dest = join(dir, "model", name);
+    try {
+      if (statSync(dest).size === size) continue;
+    } catch {
+      /* falta: se descarga */
+    }
+    const res = await fetch(PARAKEET_URL + name);
+    if (!res.ok || !res.body) throw new Error(`No se pudo descargar ${name}: HTTP ${res.status}`);
+    const tmp = dest + ".tmp";
+    let got = 0;
+    let last = -1;
+    const body = Readable.fromWeb(res.body as any);
+    body.on("data", (c: Buffer) => {
+      got += c.length;
+      const pct = Math.floor((got / size) * 100);
+      if (pct !== last) {
+        last = pct;
+        onLog(`Descargando ${name}: ${pct}%`);
+      }
+    });
+    try {
+      await pipeline(body, createWriteStream(tmp));
+      if (statSync(tmp).size !== size) throw new Error(`${name}: tamaño incorrecto, descarga incompleta.`);
+      renameSync(tmp, dest);
+    } catch (err) {
+      rmSync(tmp, { force: true });
+      throw err;
+    }
+  }
+
+  onLog("Cargando Parakeet…");
+  const sherpa = createRequire(join(dir, "package.json"))("sherpa-onnx-node");
+  const m = (f: string) => join(dir, "model", f);
+  parakeetRec = new sherpa.OfflineRecognizer({
+    featConfig: { sampleRate: 16000, featureDim: 80 },
+    modelConfig: {
+      transducer: { encoder: m("encoder.int8.onnx"), decoder: m("decoder.int8.onnx"), joiner: m("joiner.int8.onnx") },
+      tokens: m("tokens.txt"),
+      numThreads: 4,
+      provider: "cpu",
+      debug: 0,
+      modelType: "nemo_transducer",
+    },
+  });
+  return parakeetRec;
+}
+
+/** Transcribe un WAV con Parakeet. El idioma lo detecta el modelo. */
+export async function parakeetText(opts: {
+  dir: string;
+  wav: Buffer;
+  onLog: (message: string) => void;
+}): Promise<string> {
+  const rec = await loadParakeet(opts.dir, opts.onLog);
+  const pcm = wavToPcm(opts.wav);
+  const samples = trimSilence(mixToMono(pcm.channels));
+  if (samples.length / pcm.sampleRate < 0.3) return "";
+  const stream = rec.createStream();
+  stream.acceptWaveform({ sampleRate: pcm.sampleRate, samples });
+  if (typeof rec.decodeAsync === "function") await rec.decodeAsync(stream);
+  else rec.decode(stream);
+  return String(rec.getResult(stream).text ?? "").trim();
 }
 
 // ── Nube ────────────────────────────────────────────────────────────────────

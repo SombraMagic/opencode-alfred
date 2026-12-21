@@ -24,6 +24,7 @@ import {
   KEY_SECRET,
   cloudText,
   whisperText,
+  parakeetText,
   type SttEngine,
 } from "../voice/stt.js";
 import {
@@ -229,6 +230,10 @@ export class VozDictado {
 
   private idx(v: unknown): number {
     return Number.isInteger(v) ? (v as number) : -1;
+  }
+
+  private parakeetDir() {
+    return join(this.context.globalStorageUri.fsPath, "parakeet");
   }
 
   private whisperDir() {
@@ -622,6 +627,40 @@ export class VozDictado {
             language: s.language,
             onLog: (m) => this.state("working", m),
           });
+        } else if (s.engine === "parakeet") {
+          // La instalación y la descarga (~650 MB) solo ocurren la primera vez: el estado del
+          // panel es invisible (lectores de pantalla), así que el progreso va en una notificación
+          // que se abre con el primer aviso y se cierra al acabar.
+          let progress: vscode.Progress<{ message?: string }> | undefined;
+          let finish!: () => void;
+          const done = new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          let opened = false;
+          let note = "";
+          try {
+            text = await parakeetText({
+              dir: this.parakeetDir(),
+              wav: audio,
+              onLog: (m) => {
+                this.state("working", m);
+                note = m;
+                progress?.report({ message: m });
+                if (opened) return;
+                opened = true;
+                void vscode.window.withProgress(
+                  { location: vscode.ProgressLocation.Notification, title: "Parakeet" },
+                  (p) => {
+                    progress = p;
+                    p.report({ message: note });
+                    return done;
+                  },
+                );
+              },
+            });
+          } finally {
+            finish();
+          }
         } else {
           const key = (await this.context.secrets.get(KEY_SECRET)) ?? "";
           text = await cloudText({ url: s.cloudUrl, model: s.cloudModel, key, language: s.language, wav: audio });
