@@ -6,6 +6,21 @@ Una entrada por versión publicada. El `.vsix` de cada versión está en
 Las versiones 0.8.3 a 0.8.7 y 0.8.9 a 0.8.11 solo subieron el número para reinstalar el `.vsix`
 con VS Code abierto: no son releases y lo que trajeron está reunido en la 0.8.8 y la 0.8.12.
 
+## [0.10.0] - 2026-12-21
+
+- **Dictado con Parakeet (local)**: nuevo motor `voz.dictado.engine = "parakeet"` (el defecto sigue siendo
+  `sapi`). Usa Parakeet TDT v3 int8 con `sherpa-onnx-node`: reconoce el español mucho mejor que SAPI y que
+  Whisper tiny/base/small, a ~0,2 s por frase. La primera vez instala `sherpa-onnx-node` con npm y
+  descarga ~650 MB (`csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8`, Hugging Face) al
+  almacenamiento global de la extensión, con el progreso en una notificación; nada de eso viaja en el
+  `.vsix`. Solo Windows, ignora el ajuste de idioma y no tiene parciales en vivo (pendiente).
+- **Límites: tarjeta Anthropic** con el gasto del mes, por la Admin API (clave Admin de organización).
+- **Dos estilos visuales nuevos**: «Sangre y acero» y «Noche» (Dark 2026 de VS Code).
+- **Control**: Mayús+clic en el botón de sesión abre el agente en una consola de Windows aparte.
+- **Asignar agentes**: un conector recién conectado aparece sin reiniciar.
+- **Pizarra**: Mayús al escalar una imagen la deforma sin mantener el ratio.
+- **Chatbot**: usa siempre el modelo PREFERIDO de Mente local.
+
 ## [0.9.14] - 2026-11-21
 
 - **Servicio de traducción local**: pestaña TRADUCCIÓN (botón junto al chatbot en Mente local) y bloque

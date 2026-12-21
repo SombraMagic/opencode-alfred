@@ -133,7 +133,7 @@ tarjeta de cada proveedor recuerda si estaba plegada.
   vuelve `—` con un aviso. Sin permisos, el uso de CPU, la RAM, la GPU, la VRAM y la temperatura
   de la GPU se leen igual, y no aparece ninguna ventana de PowerShell.
 - Dictado: bloc de notas con adjuntos (imágenes pegadas, ficheros arrastrados o `ADJUNTAR`),
-  configuración plegable y tres motores (SAPI, Whisper local, nube compatible con OpenAI). Con SAPI,
+  configuración plegable y cuatro motores (SAPI, Whisper local, **Parakeet** local —Parakeet TDT v3, mucho mejor en español; la primera vez instala `sherpa-onnx-node` y descarga ~650 MB, solo Windows, sin parciales en vivo— y nube compatible con OpenAI). Con SAPI,
   el reconocedor escucha por el micro, la ganancia y el filtro de ruido que eliges en el panel, con
   vúmetro. Los botones `A TO_DO` y `ABRIR TO_DO` del bloc envían a la lista TO_DO.
 - **TO_DO** (botón de la segunda fila de `Control`): lista de tareas compartida con la IA. Los estados
@@ -347,7 +347,7 @@ el `PATH` y en `C:\xampp`), `defaultModel`, `showBuiltins`, `schemaUrl`,
 `limitsProviders`, `goPlan`.
 
 `voz.*`: `engine`, `voice`, `rate`, `pitch`, `volume`, `outputDevice`, y `voz.dictado.*`
-(motor, idioma, modelo de Whisper, URL y modelo de la nube, filtro de ruido, umbral y
+(motor `sapi|whisper|parakeet|nube`, idioma, modelo de Whisper, URL y modelo de la nube, filtro de ruido, umbral y
 fondo de ruido).
 
 ## Requisitos

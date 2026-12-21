@@ -53,7 +53,7 @@ Bienvenidos a Alfred.
 - **Consumo de proveedores.** Saldo y topes de DeepSeek, OpenAI, GitHub Copilot y
   OpenCode Go, sin salir del editor.
 - **Voz.** Lee en voz alta lo que selecciones y dicta en un bloc con adjuntos,
-  imágenes, pegar y arrastrar. Cuatro motores de voz y tres de dictado; funciona sin
+  imágenes, pegar y arrastrar. Cuatro motores de voz y cuatro de dictado (SAPI, Whisper, **Parakeet** local y nube); funciona sin
   conexión con lo que ya trae Windows. El panel enseña también lo que está en marcha aunque
   no sea un agente: generar una imagen, transcribir voz o cargar modelos de Ollama salen con
   borde discontinuo e icono. Encima del ecualizador lleva un **monitor del equipo** con
@@ -114,6 +114,8 @@ formato que el CLI espera, sin pisar comentarios ni claves que no gestiona la ex
 | `<raíz>/.alfred/adjuntos` | Adjuntos del dictado; sin proyecto, en el almacenamiento global |
 | `<raíz>/.alfred/imagenes` | Imágenes generadas por el panel de imágenes; sin proyecto, en el almacenamiento global |
 | `<almacén global>/alfred3d/` y `<nombre>.glb` junto al `.blend` | Caché del visor 3D y sidecar que se lee cuando no hay Blender; el `.blend` nunca se guarda |
+| `~/.claude/.credentials.json` | Solo lectura, con Claude como agente de sesión: el token de «Límites» solo va a `api.anthropic.com` |
+| `<almacén global>/parakeet/` | Dictado con Parakeet: la primera vez instala el paquete de npm `sherpa-onnx-node` y descarga ~650 MB (Hugging Face); no viaja en el `.vsix` |
 | Servidores MariaDB que des de alta | Lee y escribe datos y estructura; la contraseña va a `secrets`; las copias `.sql` van a la carpeta que elijas |
 
 No escribe `~/.claude.json` (las conmutaciones de MCP pasan por el propio CLI) y nunca
@@ -143,7 +145,7 @@ compilar nada.
 - [opencode](https://opencode.ai) instalado si quieres usar el centro de control de
   agentes (la voz y el dictado funcionan sin él).
 - Windows para la voz y el dictado sin conexión (SAPI). En otros sistemas, los motores
-  en la nube y Whisper siguen disponibles.
+  en la nube y Whisper siguen disponibles (Parakeet es solo Windows).
 - [Blender](https://www.blender.org), **opcional**: es el motor de render del visor 3D y
   el que exporta los `.blend`. Sin él abren las escenas ya exportadas y las que traigan su
   `.glb` al lado; ver [requisitos de la guía](Codigo_Fuente/README.md#requisitos).

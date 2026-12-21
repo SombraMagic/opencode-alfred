@@ -1,8 +1,11 @@
 # Estado del proyecto
 
-Última revisión: 21 de noviembre de 2026 · versión **0.9.14**
+Última revisión: 21 de diciembre de 2026 · versión **0.10.0**
 
-La **0.9.14** (2026-11-21) es la actual, pendiente de etiquetar. Trae el servicio de traducción local con
+La **0.10.0** (2026-12-21) es la actual, pendiente de etiquetar: motor de dictado Parakeet (local), tarjeta Anthropic
+en Límites, estilos «Sangre y acero» y «Noche»; detalle en el [CHANGELOG](CHANGELOG.md). Sin probar Parakeet en
+una instalación limpia de otro equipo.
+La **0.9.14** (2026-11-21) queda como histórica. Trae el servicio de traducción local con
 Ollama (encendido persistente), el desplegable de proyectos ampliado del TO_DO y la pestaña SESIONES con
 desplegable de proyectos; sin probar en VS Code real la reconexión automática.
 La **0.9.13** (2026-11-21, `Instalable/` ya solo lleva la 0.9.14) queda como histórica: trae la descripción de
