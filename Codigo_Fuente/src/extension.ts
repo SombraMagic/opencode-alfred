@@ -94,6 +94,7 @@ import type { ControlData } from "./panels/controlPanel";
 import { SessionsPanel } from "./panels/sessionsPanel";
 import type { SessionGroup } from "./panels/sessionsPanel";
 import { DatabasesPanel } from "./panels/databasesPanel";
+import { FtpPanel } from "./panels/ftpPanel";
 import { RadarPanel } from "./panels/radarPanel";
 import { RadarService } from "./radar/service";
 import { ProjectExplorerPanel } from "./panels/projectExplorerPanel";
@@ -3238,6 +3239,10 @@ export function activate(context: vscode.ExtensionContext): void {
       DatabasesPanel.open(context)
     ),
 
+    vscode.commands.registerCommand("opencodeAgents.ftp", () =>
+      FtpPanel.open(context)
+    ),
+
     vscode.commands.registerCommand("opencodeAgents.radar", () => {
       RadarPanel.open(context, radar);
     }),
@@ -4011,6 +4016,10 @@ export function activate(context: vscode.ExtensionContext): void {
         DatabasesPanel.open(context);
         return;
 
+      case "openFtp":
+        FtpPanel.open(context);
+        return;
+
       case "openModelCompare":
         await openModelComparePanel();
         return;
@@ -4037,6 +4046,7 @@ export function activate(context: vscode.ExtensionContext): void {
       ConnectorsPanel.current,
       DatabasesPanel.current,
       EditorPanel.current,
+      FtpPanel.current,
       ImageGenPanel.current,
       MenteLocalPanel.current,
       ModelComparePanel.current,

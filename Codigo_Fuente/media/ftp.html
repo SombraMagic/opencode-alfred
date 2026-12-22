@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src %%CSP%% data:; style-src %%CSP%% 'unsafe-inline'; script-src 'nonce-%%NONCE%%'; font-src %%CSP%%;" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+%%THEME_LINKS%%
+<link href="%%STYLE%%" rel="stylesheet" />
+<title>Explorador FTP</title>
+</head>
+<body>
+<div class="ftp">
+  <header class="ftp-top">
+    <span class="hud-dot"></span>
+    <h1 class="hud-title">EXPLORADOR FTP</h1>
+    <select id="conn" class="ftp-input ftp-conn" aria-label="Conexión guardada"></select>
+    <button id="btn-connect" class="ghost-btn" type="button">CONECTAR</button>
+    <button id="btn-new" class="ghost-btn" type="button">NUEVA</button>
+    <button id="btn-edit" class="ghost-btn" type="button">EDITAR</button>
+    <button id="btn-del" class="ghost-btn danger" type="button">BORRAR</button>
+    <span id="status" class="hud-status" role="status" aria-live="polite">DESCONECTADO</span>
+  </header>
+
+  <p id="notice" class="ftp-notice" role="alert" hidden></p>
+
+  <main class="ftp-main">
+    <section class="ftp-pane" data-lado="local" aria-label="Carpeta local"></section>
+    <div class="ftp-mid">
+      <button id="btn-up" class="ghost-btn" type="button" disabled>SUBIR →</button>
+      <button id="btn-down" class="ghost-btn" type="button" disabled>← BAJAR</button>
+    </div>
+    <section class="ftp-pane" data-lado="remoto" aria-label="Servidor"></section>
+  </main>
+
+  <footer id="progress" class="ftp-progress" hidden>
+    <span id="progress-text" class="ftp-progress-text"></span>
+    <progress id="progress-bar" max="1" aria-label="Progreso de la transferencia"></progress>
+    <button id="btn-cancel" class="ghost-btn danger" type="button">CANCELAR</button>
+  </footer>
+</div>
+
+<template id="tpl-pane">
+  <div class="ftp-bar">
+    <span class="label ftp-pane-title"></span>
+    <input class="ftp-input ftp-path" type="text" spellcheck="false" autocomplete="off" />
+    <button class="ftp-icon" data-op="up" type="button" title="Subir un nivel" aria-label="Subir un nivel">↑</button>
+    <button class="ftp-icon" data-op="refresh" type="button" title="Refrescar" aria-label="Refrescar">⟳</button>
+    <button class="ftp-icon" data-op="home" type="button" title="Volver a la ruta de inicio" aria-label="Volver a la ruta de inicio">⌂</button>
+    <button class="ftp-icon" data-op="mkdir" type="button" title="Nueva carpeta" aria-label="Nueva carpeta">+</button>
+    <button class="ftp-icon" data-op="rename" type="button" title="Renombrar (F2)" aria-label="Renombrar">✎</button>
+    <button class="ftp-icon" data-op="delete" type="button" title="Borrar (Supr)" aria-label="Borrar">✕</button>
+  </div>
+  <div class="ftp-cols">
+    <button type="button" data-sort="nombre">NOMBRE</button>
+    <button type="button" data-sort="tam">TAMAÑO</button>
+    <button type="button" data-sort="fecha">FECHA</button>
+  </div>
+  <div class="ftp-tree" role="tree" aria-multiselectable="true"></div>
+  <p class="ftp-empty" hidden></p>
+  <div class="ftp-foot"></div>
+</template>
+
+<div id="menu" class="ftp-menu" role="menu" hidden></div>
+
+<div id="form-modal" class="ftp-modal" hidden>
+  <form id="form" class="ftp-card" role="dialog" aria-modal="true" aria-labelledby="form-title" novalidate>
+    <h2 class="label" id="form-title">NUEVA CONEXIÓN</h2>
+    <label>Nombre<input id="f-nombre" class="ftp-input" maxlength="80" autocomplete="off" /></label>
+    <div class="ftp-row">
+      <label class="grow">Servidor<input id="f-host" class="ftp-input" maxlength="255" autocomplete="off" spellcheck="false" /></label>
+      <label>Puerto<input id="f-puerto" class="ftp-input ftp-port" type="number" min="1" max="65535" /></label>
+    </div>
+    <label>Usuario<input id="f-usuario" class="ftp-input" maxlength="255" autocomplete="off" spellcheck="false" /></label>
+    <label>Contraseña<input id="f-clave" class="ftp-input" type="password" maxlength="1024" autocomplete="new-password" /></label>
+    <label>Cifrado
+      <select id="f-cifrado" class="ftp-input">
+        <option value="no">Sin cifrar</option>
+        <option value="explicito">FTPS explícito</option>
+        <option value="implicito">FTPS implícito</option>
+      </select>
+    </label>
+    <p id="f-plain" class="ftp-warn" hidden>Sin cifrar, la contraseña viaja en claro por la red.</p>
+    <div id="f-cert-wrap" hidden>
+      <label class="ftp-check"><input id="f-cert" type="checkbox" /> Aceptar certificado no válido</label>
+      <p id="f-cert-warn" class="ftp-warn" hidden>No se comprobará la identidad del servidor: alguien en medio podría suplantarlo.</p>
+    </div>
+    <label>Ruta local de inicio
+      <span class="ftp-row"><input id="f-local" class="ftp-input grow" spellcheck="false" /><button id="f-browse" class="ghost-btn" type="button">EXAMINAR</button></span>
+    </label>
+    <label>Ruta remota de inicio<input id="f-remota" class="ftp-input" spellcheck="false" /></label>
+    <p id="f-msg" class="ftp-msg" role="status" aria-live="polite"></p>
+    <div class="ftp-actions">
+      <button id="f-test" class="ghost-btn" type="button">PROBAR</button>
+      <span class="grow"></span>
+      <button id="f-cancel" class="ghost-btn" type="button">CANCELAR</button>
+      <button id="f-save" class="ghost-btn" type="submit">GUARDAR</button>
+    </div>
+  </form>
+</div>
+
+<div id="ask-modal" class="ftp-modal" hidden>
+  <div class="ftp-card" role="dialog" aria-modal="true" aria-labelledby="ask-title">
+    <h2 class="label" id="ask-title"></h2>
+    <p id="ask-text" class="ftp-ask-text"></p>
+    <ul id="ask-list" class="ftp-ask-list"></ul>
+    <input id="ask-input" class="ftp-input" autocomplete="off" spellcheck="false" aria-labelledby="ask-title" />
+    <div id="ask-actions" class="ftp-actions end"></div>
+  </div>
+</div>
+%%THEME_SCRIPT%%
+<script nonce="%%NONCE%%" src="%%SCRIPT%%"></script>
+</body>
+</html>

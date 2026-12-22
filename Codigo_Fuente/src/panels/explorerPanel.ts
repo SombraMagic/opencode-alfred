@@ -77,6 +77,7 @@ export type ExplorerAction =
   | { type: "openPromptStats" }
   | { type: "openProjectExplorer" }
   | { type: "openDatabases" }
+  | { type: "openFtp" }
   | { type: "openModelCompare" }
   | { type: "openTodo" }
   | { type: "openRadar" };

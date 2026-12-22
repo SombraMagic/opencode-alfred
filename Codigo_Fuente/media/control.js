@@ -18,6 +18,7 @@
     promptStats: document.getElementById("btn-prompt-stats"),
     project: document.getElementById("btn-project"),
     db: document.getElementById("btn-db"),
+    ftp: document.getElementById("btn-ftp"),
     radar: document.getElementById("btn-radar"),
     todo: document.getElementById("btn-todo"),
     // El HTML lo añade el panel: sin botón todavía, el cableado se salta.
@@ -114,6 +115,9 @@
   }
   if (el.db) {
     el.db.addEventListener("click", () => act({ type: "openDatabases" }));
+  }
+  if (el.ftp) {
+    el.ftp.addEventListener("click", () => act({ type: "openFtp" }));
   }
   if (el.radar) {
     el.radar.addEventListener("click", () => act({ type: "openRadar" }));

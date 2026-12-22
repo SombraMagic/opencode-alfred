@@ -25,3 +25,4 @@ node_modules/cpu-features/**
 **/*.iobj
 **/*.ipdb
 **/*.obj
+node_modules/basic-ftp/**

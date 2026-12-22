@@ -1,7 +1,7 @@
 /**
  * Servidor MCP `mcp_alfred` por stdio (JSON-RPC 2.0, un objeto por línea): cubre la voz
- * (`speak`, `list_voices`), las herramientas de la pizarra, el generador de imágenes y la
- * botonera de comandos del dictado.
+ * (`speak`, `list_voices`), las herramientas de la pizarra, el generador de imágenes, la
+ * botonera de comandos del dictado, el TO_DO y el explorador FTP (`ftp_*`).
  *
  * Corre como proceso propio, lanzado por el agente: aquí NO hay `vscode`.
  * stdout es solo protocolo; cualquier diagnóstico va a stderr. Reutiliza los
@@ -12,14 +12,26 @@ import { createInterface } from "node:readline";
 import { callPizarraTool, PIZARRA_TOOLS } from "./alfredPizarra";
 import { callImageTool, IMAGE_TOOLS } from "./alfredImages";
 import { callDictadoTool, DICTADO_TOOLS } from "./alfredDictado";
+import { callFtpTool, FTP_GUIA, FTP_TOOLS } from "./alfredFtp";
 import { callTodoTool, TODO_TOOLS } from "./alfredTodo";
 import { callVozTool, VOZ_TOOLS } from "./alfredVoz";
 
 const PROTOCOL_VERSION = "2025-06-18";
-const SERVER_INFO = { name: "mcp_alfred", version: "1.6.0" };
+const SERVER_INFO = { name: "mcp_alfred", version: "1.7.0" };
 
-/** Todo lo que publica el servidor: voz, pizarra, imágenes, dictado y TO_DO. */
-const TOOLS = [...VOZ_TOOLS, ...PIZARRA_TOOLS, ...IMAGE_TOOLS, ...DICTADO_TOOLS, ...TODO_TOOLS];
+/** Todo lo que publica el servidor: voz, pizarra, imágenes, dictado, TO_DO y FTP. */
+const TOOLS = [...VOZ_TOOLS, ...PIZARRA_TOOLS, ...IMAGE_TOOLS, ...DICTADO_TOOLS, ...TODO_TOOLS, ...FTP_TOOLS];
+
+/** Guía general del servidor (`initialize.instructions`). */
+const INSTRUCCIONES = `mcp_alfred es el servidor de la extensión OpenCode Alfred. Familias de herramientas:
+- Voz: \`speak\`, \`list_voices\` (hablar en voz alta al usuario).
+- Pizarra: \`pizarra_*\` (leer y dibujar en la pizarra del proyecto).
+- Imágenes: \`generar_imagen\`, \`consultar_estado\` (solo si el usuario compartió el generador).
+- Dictado: \`dictado_comandos_*\` (botonera de comandos del dictado).
+- TO_DO: \`todo_*\` (lista de tareas del usuario).
+- FTP: \`ftp_*\` (ficheros en los servidores FTP/FTPS del usuario).
+
+${FTP_GUIA}`;
 
 /** Escribe un mensaje JSON-RPC en stdout. */
 function send(payload: unknown): void {
@@ -61,6 +73,10 @@ async function callTool(params: unknown): Promise<unknown> {
     if (todo !== undefined) {
       return { content: [{ type: "text", text: todo }] };
     }
+    const ftp = typeof name === "string" ? await callFtpTool(name, input) : undefined;
+    if (ftp !== undefined) {
+      return { content: [{ type: "text", text: ftp }] };
+    }
     throw new Error(`Herramienta desconocida: ${String(name)}`);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -93,6 +109,7 @@ async function handleMessage(msg: unknown): Promise<void> {
         protocolVersion: typeof asked === "string" ? asked : PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: SERVER_INFO,
+        instructions: INSTRUCCIONES,
       });
       return;
     }
