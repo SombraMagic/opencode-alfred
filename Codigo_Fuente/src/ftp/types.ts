@@ -6,6 +6,7 @@
  *   leerConexiones(): { conexiones: ConexionFtp[]; error?: string }   sin contraseña
  *   guardarConexion(c: ConexionFtp, clave?: string): Promise<void>    `clave` undefined = conservar la que hay
  *   borrarConexion(id: string): Promise<void>
+ *   guardarHuella(id: string, huella: string): Promise<void>   solo tras aceptarla el usuario en el panel
  *   claveDe(id: string): string                        descifrada; solo host/MCP, jamás al webview
  * `client.ts` exporta la clase `SesionFtp`:
  *   constructor(conexion: ConexionFtp, clave: string)
@@ -17,8 +18,11 @@
  * Todas las rutas remotas son absolutas POSIX (`resolverRemota(base, ruta)` de `client.ts` las normaliza).
  */
 
-/** `no` = FTP en claro; `explicito` = FTPS con AUTH TLS (puerto 21); `implicito` = FTPS directo (990). */
-export type CifradoFtp = "no" | "explicito" | "implicito";
+/**
+ * `no` = FTP en claro; `explicito` = FTPS con AUTH TLS (puerto 21); `implicito` = FTPS directo (990);
+ * `sftp` = SFTP sobre SSH (22).
+ */
+export type CifradoFtp = "no" | "explicito" | "implicito" | "sftp";
 
 export interface ConexionFtp {
   id: string;
@@ -33,6 +37,10 @@ export interface ConexionFtp {
   rutaLocal: string;
   /** Carpeta remota en la que arranca el panel derecho (absoluta POSIX). */
   rutaRemota: string;
+  /** Solo `sftp`: clave privada (ruta absoluta). Con ella, la contraseña guardada es su frase de paso. */
+  rutaClave?: string;
+  /** Solo `sftp`: huella del servidor aceptada por el usuario (`SHA256:<base64>`). */
+  huella?: string;
 }
 
 export interface EntradaFtp {
@@ -76,6 +84,23 @@ export class ConflictoFtp extends Error {
   constructor(public readonly rutas: string[]) {
     super(
       `Ya existen ${rutas.length} fichero(s) en el destino: ${rutas.slice(0, 5).join(", ")}${rutas.length > 5 ? "…" : ""}`,
+    );
+  }
+}
+
+/**
+ * Solo `sftp`: el servidor presenta una huella que el usuario no ha aceptado. Sin `anterior` es la
+ * primera vez; con ella, la huella CAMBIÓ. Se lanza antes de mandar ninguna credencial.
+ */
+export class HuellaFtp extends Error {
+  constructor(
+    public readonly huella: string,
+    public readonly anterior?: string,
+  ) {
+    super(
+      anterior
+        ? `La huella del servidor SFTP ha cambiado (esperada ${anterior}, recibida ${huella}): puede ser otro servidor o alguien interceptando la conexión.`
+        : `La huella del servidor SFTP (${huella}) aún no está aceptada: conéctate una vez desde el panel «Explorador FTP» y confírmala.`,
     );
   }
 }

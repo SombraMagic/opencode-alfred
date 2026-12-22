@@ -1,16 +1,18 @@
 /**
- * Sesión FTP/FTPS sobre `basic-ftp`, sin `vscode`: la usan el panel y el MCP `mcp_alfred`.
+ * Sesión FTP/FTPS (`basic-ftp`) o SFTP (`sftp.ts`), sin `vscode`: la usan el panel y el MCP `mcp_alfred`.
  * Los recorridos de carpetas son propios (progreso, cancelación, sin seguir enlaces) y los
  * nombres que manda el servidor se tratan como dato no fiable.
  */
-import { Client, FileInfo, FTPError } from "basic-ftp";
+import { Client, FTPError } from "basic-ftp";
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, rename, rm } from "node:fs/promises";
 import type { Stats } from "node:fs";
 import { isIP } from "node:net";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { ClienteSftp, ErrorSftp, type Listado, type Protocolo } from "./sftp";
 import {
   ConflictoFtp,
+  HuellaFtp,
   type ConexionFtp,
   type EntradaFtp,
   type OpcionesTransferencia,
@@ -97,7 +99,7 @@ function resolverConflictos(plan: Plan, conflictos: string[], opciones: Opciones
 }
 
 export class SesionFtp {
-  private readonly cliente = new Client(TIMEOUT_MS);
+  private readonly cliente: Protocolo;
   private cola: Promise<unknown> = Promise.resolve();
   /** Sube con `cerrar()`: lo que estuviera en cola ya no se ejecuta. */
   private generacion = 0;
@@ -105,7 +107,9 @@ export class SesionFtp {
   constructor(
     private readonly conexion: ConexionFtp,
     private readonly clave: string,
-  ) {}
+  ) {
+    this.cliente = conexion.cifrado === "sftp" ? new ClienteSftp() : new Client(TIMEOUT_MS);
+  }
 
   cerrar(): void {
     this.generacion++;
@@ -120,7 +124,7 @@ export class SesionFtp {
     return this.operar(async () => {
       const r = absoluta(ruta);
       if (await this.existeCarpeta(r)) throw new Error(`Ya existe la carpeta ${r}`);
-      await this.cliente.send(`MKD ${r}`);
+      await this.mkdir(r);
     });
   }
 
@@ -240,7 +244,7 @@ export class SesionFtp {
       await this.asegurarCarpeta(raiz);
       for (const dir of plan.carpetas) {
         this.cortar(opciones.signal);
-        if (!listados.has(dir)) await this.cliente.send(`MKD ${dir}`);
+        if (!listados.has(dir)) await this.mkdir(dir);
       }
       // ponytail: se sube directo al nombre final; un corte deja el fichero remoto a medias. Para
       // evitarlo, subir a un temporal y renombrar (no todos los servidores dejan renombrar encima).
@@ -351,7 +355,7 @@ export class SesionFtp {
     if (signal?.aborted) throw new Error(CANCELADA);
   }
 
-  /** `basic-ftp` admite una operación a la vez: cola, (re)conexión, cancelación y errores legibles. */
+  /** El cliente admite una operación a la vez: cola, (re)conexión, cancelación y errores legibles. */
   private operar<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     const generacion = this.generacion;
     const p = this.cola.then(async () => {
@@ -376,8 +380,10 @@ export class SesionFtp {
 
   private async conectar(): Promise<void> {
     const { host, puerto, usuario, cifrado, certInvalido } = this.conexion;
+    if (this.cliente instanceof ClienteSftp) return this.cliente.connect(this.conexion, this.clave);
+    const ftp = this.cliente as Client;
     try {
-      await this.cliente.access({
+      await ftp.access({
         host,
         port: puerto,
         user: usuario,
@@ -390,13 +396,13 @@ export class SesionFtp {
       });
     } catch (err) {
       // Una conexión a medias (p. ej. login fallido) no se puede reutilizar.
-      this.cliente.close();
+      ftp.close();
       throw err;
     }
   }
 
   private async leerCarpeta(ruta: string): Promise<EntradaFtp[]> {
-    const lista: FileInfo[] = await this.cliente.list(ruta);
+    const lista: Listado[] = await this.cliente.list(ruta);
     // Hay servidores que devuelven una lista vacía para una carpeta que no existe.
     if (!lista.length && !(await this.existeCarpeta(ruta))) throw new Error(`No existe la carpeta ${ruta}`);
     return lista
@@ -420,7 +426,7 @@ export class SesionFtp {
       await this.cliente.cd(ruta);
       return true;
     } catch (err) {
-      if (err instanceof FTPError) return false;
+      if (err instanceof FTPError || err instanceof ErrorSftp) return false;
       throw err;
     }
   }
@@ -428,11 +434,16 @@ export class SesionFtp {
   private async asegurarCarpeta(ruta: string): Promise<void> {
     if (await this.existeCarpeta(ruta)) return;
     await this.asegurarCarpeta(posix.dirname(ruta));
-    await this.cliente.send(`MKD ${ruta}`);
+    await this.mkdir(ruta);
+  }
+
+  private async mkdir(ruta: string): Promise<void> {
+    if (this.cliente instanceof ClienteSftp) await this.cliente.mkdir(ruta);
+    else await (this.cliente as Client).send(`MKD ${ruta}`);
   }
 
   private traducir(err: unknown): Error {
-    if (err instanceof ConflictoFtp) return err;
+    if (err instanceof ConflictoFtp || err instanceof HuellaFtp) return err;
     const e = err as NodeJS.ErrnoException & { code?: string | number; path?: string };
     const { host, puerto } = this.conexion;
     let texto = e?.message ?? String(err);

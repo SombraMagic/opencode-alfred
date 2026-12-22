@@ -16,6 +16,8 @@ type Guardada = ConexionFtp & { clave: string };
 const MAX_CONEXIONES = 100;
 const MAX_BYTES = 2 * 1024 * 1024;
 const CONTROL = /[\x00-\x1f\x7f]/;
+/** `SHA256:` y los 32 bytes en base64, con o sin el relleno `=`. */
+const HUELLA = /^SHA256:[A-Za-z0-9+/]{43}=?$/;
 
 export function ftpFile(): string {
   return join(stateDir(), "ftp.json");
@@ -32,6 +34,17 @@ function campo(v: unknown, nombre: string, max: number): string {
   return v;
 }
 
+function validarRutaClave(v: unknown): string {
+  const ruta = campo(v, "la clave privada", 1000);
+  if (!isAbsolute(ruta)) throw new Error("La clave privada debe ser una ruta absoluta.");
+  return ruta;
+}
+
+function validarHuella(v: unknown): string {
+  if (typeof v !== "string" || !HUELLA.test(v)) throw new Error("La huella debe tener la forma `SHA256:<base64>`.");
+  return v;
+}
+
 /** Valida y devuelve solo los campos del contrato. Lanza con un mensaje para el usuario. */
 function validar(c: ConexionFtp): ConexionFtp {
   const id = campo(c.id, "el identificador", 64);
@@ -42,8 +55,8 @@ function validar(c: ConexionFtp): ConexionFtp {
   if (!Number.isInteger(c.puerto) || c.puerto < 1 || c.puerto > 65535)
     throw new Error("El puerto debe ser un número entre 1 y 65535.");
   const usuario = campo(c.usuario, "el usuario", 200);
-  if (!(["no", "explicito", "implicito"] as CifradoFtp[]).includes(c.cifrado))
-    throw new Error("El cifrado debe ser `no`, `explicito` o `implicito`.");
+  if (!(["no", "explicito", "implicito", "sftp"] as CifradoFtp[]).includes(c.cifrado))
+    throw new Error("El cifrado debe ser `no`, `explicito`, `implicito` o `sftp`.");
   const rutaLocal = campo(c.rutaLocal, "la carpeta local", 1000);
   if (!isAbsolute(rutaLocal)) throw new Error("La carpeta local debe ser una ruta absoluta.");
   const rutaRemota = campo(c.rutaRemota, "la carpeta remota", 1000);
@@ -58,6 +71,9 @@ function validar(c: ConexionFtp): ConexionFtp {
     certInvalido: c.certInvalido === true,
     rutaLocal,
     rutaRemota: posix.normalize(rutaRemota),
+    // Los dos solo tienen sentido con SFTP: con otro protocolo se descartan.
+    ...(c.cifrado === "sftp" && c.rutaClave ? { rutaClave: validarRutaClave(c.rutaClave) } : {}),
+    ...(c.cifrado === "sftp" && c.huella ? { huella: validarHuella(c.huella) } : {}),
   };
 }
 
@@ -116,10 +132,35 @@ export function guardarConexion(c: ConexionFtp, clave?: string): Promise<void> {
     const i = lista.findIndex((x) => x.id === nueva.id);
     if (i < 0 && lista.length >= MAX_CONEXIONES)
       throw new Error(`No se pueden guardar más de ${MAX_CONEXIONES} conexiones.`);
-    const cifrada = clave === undefined ? (lista[i]?.clave ?? "") : clave ? cifrar(clave) : "";
+    // La huella es de un servidor concreto: se conserva si es el mismo y se descarta si cambia,
+    // salvo que llegue otra distinta (recién aceptada).
+    const antes = lista[i];
+    if (antes && nueva.cifrado === "sftp") {
+      const mismo =
+        antes.host.toLowerCase() === nueva.host.toLowerCase() &&
+        antes.puerto === nueva.puerto &&
+        antes.cifrado === nueva.cifrado;
+      if (mismo) nueva.huella ??= antes.huella;
+      else if (nueva.huella === antes.huella) delete nueva.huella;
+    }
+    // Lo guardado es la contraseña o la frase de paso según haya `rutaClave`: al pasar de una cosa a
+    // otra no se reutiliza (una frase de paso acabaría enviada al servidor como contraseña).
+    const sirve = !!antes?.rutaClave === !!nueva.rutaClave;
+    const cifrada = clave === undefined ? (sirve ? (antes?.clave ?? "") : "") : clave ? cifrar(clave) : "";
     const guardada = { ...nueva, clave: cifrada };
     if (i < 0) lista.push(guardada);
     else lista[i] = guardada;
+    return lista;
+  });
+}
+
+/** Solo tras aceptarla el usuario en el panel. */
+export function guardarHuella(id: string, huella: string): Promise<void> {
+  return mutar((lista) => {
+    const c = lista.find((x) => x.id === id);
+    if (!c) throw new Error("No existe esa conexión FTP.");
+    if (c.cifrado !== "sftp") throw new Error("Solo las conexiones SFTP tienen huella.");
+    c.huella = validarHuella(huella);
     return lista;
   });
 }

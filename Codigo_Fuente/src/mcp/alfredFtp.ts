@@ -6,14 +6,15 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { resolverRemota, SesionFtp } from "../ftp/client";
 import { claveDe, leerConexiones } from "../ftp/store";
-import { ConflictoFtp, type ConexionFtp } from "../ftp/types";
+import { ConflictoFtp, HuellaFtp, type CifradoFtp, type ConexionFtp } from "../ftp/types";
 
 const MAX_LISTADO = 1000;
 
 /** Guía que viaja en `initialize.instructions`. */
-export const FTP_GUIA = `FTP (herramientas ftp_*): trabajan con las conexiones FTP/FTPS que el usuario ha guardado en el panel «Explorador FTP» de Alfred.
+export const FTP_GUIA = `FTP (herramientas ftp_*): trabajan con las conexiones FTP, FTPS y SFTP que el usuario ha guardado en el panel «Explorador FTP» de Alfred.
 - Orden de uso: 1) \`ftp_conexiones\` para saber qué hay; 2) \`ftp_listar\` para comprobar rutas; 3) \`ftp_subir\` / \`ftp_bajar\`; 4) \`ftp_listar\` para verificar.
 - Las conexiones y sus contraseñas SOLO las crea el usuario en el panel FTP de Alfred. No pidas la contraseña ni intentes leerla o escribirla: si no hay conexiones, dile que cree una en ese panel.
+- SFTP: la huella del servidor solo la puede aceptar el usuario en el panel. Si una herramienta falla por la huella (no aceptada, o ha CAMBIADO), no intentes esquivarlo (ni otra conexión, ni ssh/sftp/scp por tu cuenta): díselo al usuario y para.
 - Rutas remotas: absolutas (\`/web/index.html\`) o relativas a la \`rutaRemota\` de la conexión. Rutas locales: absolutas o relativas a su \`rutaLocal\` (no a tu directorio actual).
 - El destino de una transferencia es una carpeta y cada origen cae dentro con su propio nombre: no se replica la subruta. Para subir \`css/estilo.css\` a \`/web/css/\` hay que indicar \`destino: "/web/css"\`. Excepción: al bajar con origen \`/\` (la raíz no tiene nombre), su contenido cae directamente en \`destino\`.
 - Sobrescribir (\`si_existe: "sobrescribir"\`), borrar y renombrar modifican el servidor o el disco del usuario: hazlo solo si el usuario lo ha pedido.
@@ -52,7 +53,7 @@ export const FTP_TOOLS = [
   {
     name: "ftp_conexiones",
     description:
-      "Lista las conexiones FTP/FTPS que el usuario guardó en el panel «Explorador FTP»: id, nombre, host, puerto, usuario, cifrado (`no`, `explicito`, `implicito`), `rutaLocal` y `rutaRemota` (carpetas de inicio de cada lado). Nunca devuelve contraseñas. Es el primer paso antes de cualquier otra herramienta `ftp_*`. Ejemplo: `{}`.",
+      "Lista las conexiones FTP, FTPS y SFTP que el usuario guardó en el panel «Explorador FTP»: id, nombre, host, puerto, usuario, protocolo, `rutaLocal` y `rutaRemota` (carpetas de inicio de cada lado) y, en SFTP, `huellaAceptada` (con `false` las demás herramientas fallarán hasta que el usuario la acepte en el panel). Nunca devuelve contraseñas ni claves. Es el primer paso antes de cualquier otra herramienta `ftp_*`. Ejemplo: `{}`.",
     inputSchema: { type: "object", properties: {} },
   },
   herramienta(
@@ -122,6 +123,29 @@ function conexiones(): ConexionFtp[] {
   return lista;
 }
 
+const PROTOCOLOS: Record<CifradoFtp, string> = {
+  no: "FTP sin cifrar",
+  explicito: "FTPS explícito",
+  implicito: "FTPS implícito",
+  sftp: "SFTP",
+};
+
+/** Lo que ve el agente de una conexión. */
+function publica(c: ConexionFtp) {
+  const { id, nombre, host, puerto, usuario, cifrado, certInvalido, rutaLocal, rutaRemota, huella } = c;
+  return {
+    id,
+    nombre,
+    protocolo: PROTOCOLOS[cifrado],
+    host,
+    puerto,
+    usuario,
+    rutaLocal,
+    rutaRemota,
+    ...(cifrado === "sftp" ? { huellaAceptada: !!huella } : cifrado === "no" ? {} : { certInvalido }),
+  };
+}
+
 function elegir(v: unknown): ConexionFtp {
   const lista = conexiones();
   if (!lista.length)
@@ -142,6 +166,10 @@ async function conSesion<T>(c: ConexionFtp, fn: (s: SesionFtp) => Promise<T>): P
   const s = new SesionFtp(c, claveDe(c.id));
   try {
     return await fn(s);
+  } catch (err) {
+    if (err instanceof HuellaFtp)
+      throw new Error(`${err.message} Solo el usuario puede aceptarla, en el panel «Explorador FTP»: no intentes esquivarlo.`);
+    throw err;
   } finally {
     s.cerrar();
   }
@@ -202,7 +230,7 @@ export async function callFtpTool(name: string, input: Record<string, unknown>):
   if (name === "ftp_conexiones") {
     const lista = conexiones();
     return lista.length
-      ? JSON.stringify(lista, null, 2)
+      ? JSON.stringify(lista.map(publica), null, 2)
       : "No hay conexiones FTP guardadas. El usuario tiene que crear una en el panel «Explorador FTP» de Alfred.";
   }
   const c = elegir(input.conexion);

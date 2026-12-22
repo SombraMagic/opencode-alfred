@@ -17,7 +17,7 @@ import { callTodoTool, TODO_TOOLS } from "./alfredTodo";
 import { callVozTool, VOZ_TOOLS } from "./alfredVoz";
 
 const PROTOCOL_VERSION = "2025-06-18";
-const SERVER_INFO = { name: "mcp_alfred", version: "1.7.0" };
+const SERVER_INFO = { name: "mcp_alfred", version: "1.8.0" };
 
 /** Todo lo que publica el servidor: voz, pizarra, imágenes, dictado, TO_DO y FTP. */
 const TOOLS = [...VOZ_TOOLS, ...PIZARRA_TOOLS, ...IMAGE_TOOLS, ...DICTADO_TOOLS, ...TODO_TOOLS, ...FTP_TOOLS];
@@ -29,7 +29,7 @@ const INSTRUCCIONES = `mcp_alfred es el servidor de la extensión OpenCode Alfre
 - Imágenes: \`generar_imagen\`, \`consultar_estado\` (solo si el usuario compartió el generador).
 - Dictado: \`dictado_comandos_*\` (botonera de comandos del dictado).
 - TO_DO: \`todo_*\` (lista de tareas del usuario).
-- FTP: \`ftp_*\` (ficheros en los servidores FTP/FTPS del usuario).
+- FTP: \`ftp_*\` (ficheros en los servidores FTP, FTPS y SFTP del usuario).
 
 ${FTP_GUIA}`;
 

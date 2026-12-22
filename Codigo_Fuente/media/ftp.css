@@ -73,6 +73,9 @@ html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; background: 
 .ftp-warn { margin: 0; font-size: 11px; color: var(--amber); }
 .ftp-msg { margin: 0; min-height: 14px; font-size: 12px; color: var(--green); overflow-wrap: anywhere; }
 .ftp-msg.error { color: var(--magenta); }
+.ftp-modal.alerta .ftp-card { border: 2px solid var(--danger); }
+.ftp-modal.alerta h2, .ftp-modal.alerta .ftp-ask-text { color: var(--danger); font-weight: 700; }
+.ftp-ask-list { user-select: text; }
 .ftp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ftp-actions.end { justify-content: flex-end; }
 .ftp-ask-text { margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

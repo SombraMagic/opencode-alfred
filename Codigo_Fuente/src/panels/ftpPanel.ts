@@ -1,6 +1,6 @@
 /**
- * Panel «Explorador FTP»: pestaña central con la carpeta local a la izquierda y el servidor a la
- * derecha. Las conexiones viven en `src/ftp/store.ts` y la red en `src/ftp/client.ts` (sin
+ * Panel «Explorador FTP»: pestaña central con la carpeta local a la izquierda y el servidor (FTP,
+ * FTPS o SFTP) a la derecha. Las conexiones viven en `src/ftp/store.ts` y la red en `src/ftp/client.ts` (sin
  * `vscode`). Este panel no importa nada de `extension.ts`. No conecta solo ni sondea.
  *
  * PROTOCOLO
@@ -9,9 +9,11 @@
  *   {type:"action", action:{type:"elegir", id}}                    cambia de conexión (desconecta)
  *   {type:"action", action:{type:"conectar", id}} / {type:"desconectar"}
  *   {type:"action", action:{type:"guardar"|"probar", conn:{id?,nombre,host,puerto,usuario,
- *       cifrado,certInvalido,rutaLocal,rutaRemota}, clave?}}       `clave` solo si se escribió
+ *       cifrado,certInvalido,rutaLocal,rutaRemota,rutaClave?}, clave?}}   `clave` solo si se escribió
+ *   {type:"action", action:{type:"huella", req, aceptar}}          la huella la recuerda el host
+ *   {type:"action", action:{type:"cerrarFormulario"}}              olvida lo aceptado sin guardar
  *   {type:"action", action:{type:"borrarConexion", id}}            ya confirmado en el webview
- *   {type:"action", action:{type:"examinar"}}
+ *   {type:"action", action:{type:"examinar", que:"carpeta"|"clave"}}
  *   {type:"action", action:{type:"listar", lado, ruta, req}}
  *   {type:"action", action:{type:"abrir", ruta}}                   solo ficheros locales
  *   {type:"action", action:{type:"transferir", dir:"subir"|"bajar", rutas:[], destino, siExiste}}
@@ -24,7 +26,8 @@
  *   {type:"state", conexiones, activa, conectada, conectando, sesion, rutaDefecto}  sin contraseñas
  *   {type:"listado", lado, req, ruta, padre, entradas:[EntradaFtp & {ruta}], error?}
  *       `req: 0` = primer listado remoto al conectar
- *   {type:"guardada"} / {type:"formulario", text, error?} / {type:"carpeta", ruta}
+ *   {type:"guardada"} / {type:"formulario", text, error?} / {type:"carpeta"|"clave", ruta}
+ *   {type:"huella", req, servidor, huella, anterior?}              `anterior`: la huella CAMBIÓ
  *   {type:"progreso", dir, p: ProgresoFtp|null}                    null = preparando
  *   {type:"conflicto", dir, rutas, destino, existentes}
  *   {type:"fin", dir, destino}
@@ -39,8 +42,8 @@ import { readFileSync, unwatchFile, watchFile, type Stats } from "node:fs";
 import { lstat, mkdir, readdir, rename, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import * as path from "node:path";
-import { ConflictoFtp, type CifradoFtp, type ConexionFtp, type EntradaFtp, type ProgresoFtp } from "../ftp/types";
-import { borrarConexion, claveDe, ftpFile, guardarConexion, leerConexiones } from "../ftp/store";
+import { ConflictoFtp, HuellaFtp, type CifradoFtp, type ConexionFtp, type EntradaFtp, type ProgresoFtp } from "../ftp/types";
+import { borrarConexion, claveDe, ftpFile, guardarConexion, guardarHuella, leerConexiones } from "../ftp/store";
 import { resolverRemota, SesionFtp } from "../ftp/client";
 import { deletePath, isWithin } from "../projectExplorer/operations";
 import { currentTheme, themeLinks, themeScript } from "./theme";
@@ -56,7 +59,9 @@ type SiExiste = "error" | "sobrescribir" | "omitir";
 
 type FtpAction =
   | { type: "elegir" | "conectar" | "borrarConexion"; id: string }
-  | { type: "desconectar" | "cancelar" | "examinar" }
+  | { type: "desconectar" | "cancelar" | "cerrarFormulario" }
+  | { type: "examinar"; que: "carpeta" | "clave" }
+  | { type: "huella"; req: number; aceptar: boolean }
   | { type: "guardar" | "probar"; conn: ConexionFtp; clave?: string }
   | { type: "listar"; lado: Lado; ruta: string; req: number }
   | { type: "abrir"; ruta: string }
@@ -82,6 +87,14 @@ function ruta(lado: Lado, v: unknown): string | undefined {
   return path.isAbsolute(local) ? path.resolve(local) : undefined;
 }
 
+/** Ruta escrita a mano: los espacios de los extremos solo se quitan si con ellos no vale. */
+function rutaEscrita(lado: Lado, v: unknown): string | undefined {
+  return ruta(lado, v) ?? (typeof v === "string" ? ruta(lado, v.trim()) : undefined);
+}
+
+/** Servidor SSH al que pertenece una huella. */
+const destinoDe = (c: ConexionFtp): string => `${c.host.toLowerCase()}:${c.puerto}`;
+
 /** Un solo segmento: sin separadores, sin `.`/`..` y, en local, sin lo que Windows no admite. */
 function nombreValido(lado: Lado, v: unknown): string | undefined {
   const t = texto(v, 255);
@@ -101,18 +114,25 @@ function parseConexion(raw: unknown): ConexionFtp | undefined {
   const nombre = texto(c.nombre, 80)?.trim();
   const host = texto(c.host, 255)?.trim();
   const usuario = texto(c.usuario, 255);
-  const cifrado = (["no", "explicito", "implicito"] as const).find((x) => x === c.cifrado) as CifradoFtp | undefined;
+  const cifrado = (["no", "explicito", "implicito", "sftp"] as const).find((x) => x === c.cifrado) as CifradoFtp | undefined;
   const puerto = c.puerto;
-  const rutaLocal = c.rutaLocal === "" ? "" : ruta("local", c.rutaLocal);
-  const rutaRemota = ruta("remoto", c.rutaRemota || "/");
+  const rutaLocal = c.rutaLocal === "" ? "" : rutaEscrita("local", c.rutaLocal);
+  const rutaRemota = rutaEscrita("remoto", c.rutaRemota || "/");
+  const conClave = cifrado === "sftp" && typeof c.rutaClave === "string" && c.rutaClave.trim() !== "";
+  const rutaClave = conClave ? rutaEscrita("local", c.rutaClave) : undefined;
   if (
     id === undefined || !nombre || !host || /\s/.test(host) || usuario === undefined || !cifrado ||
     typeof puerto !== "number" || !Number.isInteger(puerto) || puerto < 1 || puerto > 65535 ||
-    rutaLocal === undefined || !rutaRemota
+    rutaLocal === undefined || !rutaRemota || (conClave && !rutaClave)
   ) {
     return undefined;
   }
-  return { id, nombre, host, puerto, usuario, cifrado, certInvalido: cifrado !== "no" && c.certInvalido === true, rutaLocal, rutaRemota };
+  // La huella nunca entra desde el webview: la pone el host.
+  return {
+    id, nombre, host, puerto, usuario, cifrado,
+    certInvalido: (cifrado === "explicito" || cifrado === "implicito") && c.certInvalido === true,
+    rutaLocal, rutaRemota, ...(rutaClave ? { rutaClave } : {}),
+  };
 }
 
 /** El webview no es de fiar: solo pasan las acciones del panel, con su forma exacta y topes. */
@@ -125,8 +145,14 @@ export function parseAction(raw: unknown): FtpAction | undefined {
   switch (a.type) {
     case "desconectar":
     case "cancelar":
-    case "examinar":
+    case "cerrarFormulario":
       return { type: a.type };
+    case "examinar":
+      return { type: "examinar", que: a.que === "clave" ? "clave" : "carpeta" };
+    case "huella":
+      return Number.isSafeInteger(a.req) && typeof a.aceptar === "boolean"
+        ? { type: "huella", req: a.req as number, aceptar: a.aceptar }
+        : undefined;
     case "elegir":
     case "conectar":
     case "borrarConexion": {
@@ -168,6 +194,10 @@ export function parseAction(raw: unknown): FtpAction | undefined {
     case "crearCarpeta": {
       const padre = lado && ruta(lado, a.padre);
       const nombre = lado && nombreValido(lado, a.nombre);
+      // En el servidor un nombre con espacios en los extremos casi siempre es una errata.
+      if (lado === "remoto" && nombre !== nombre?.trim()) {
+        return undefined;
+      }
       return lado && padre && nombre ? { type: "crearCarpeta", lado, padre, nombre } : undefined;
     }
     case "renombrar": {
@@ -250,6 +280,13 @@ export class FtpPanel {
   private nav: SesionFtp | undefined;
   private xfer: SesionFtp | undefined;
   private abort: AbortController | undefined;
+  /** Huella SFTP a la espera de que el usuario la acepte; `probar` lleva los datos del formulario. */
+  private pendiente?: { req: number; huella: string; conn: ConexionFtp; probar?: { clave?: string } };
+  private reqHuella = 0;
+  /** Aceptada al PROBAR y aún sin guardar; solo vale para ese host y puerto. */
+  private probada?: { destino: string; huella: string };
+  /** Sube al cerrar el formulario: lo que llegue de una prueba anterior se descarta. */
+  private formulario = 0;
   /** Sube al conectar y desconectar: lo que llegue de una sesión anterior se descarta. */
   private sesion = 0;
   private readonly vigila = (cur: Stats, prev: Stats): void => {
@@ -307,7 +344,12 @@ export class FtpPanel {
           }
           return;
         }
-        void this.apply(action).catch((err) => this.avisar(motivo(err), true));
+        const sesion = this.sesion;
+        void this.apply(action).catch((err) => {
+          if (!(sesion === this.sesion && this.huellaEnSesion(err))) {
+            this.avisar(motivo(err), true);
+          }
+        });
       },
       null,
       this.disposables
@@ -360,7 +402,7 @@ export class FtpPanel {
     }
     this.post({
       type: "state",
-      conexiones,
+      conexiones: conexiones.map(({ huella: _huella, ...c }) => c),
       activa: this.activa,
       conectada: this.conectada?.id ?? "",
       conectando: this.conectando,
@@ -427,10 +469,76 @@ export class FtpPanel {
     } catch (err) {
       nueva?.cerrar();
       if (sesion === this.sesion) {
-        this.avisar(`No se pudo conectar: ${motivo(err)}`, true);
         this.desconectar();
+        if (err instanceof HuellaFtp) {
+          this.pedirHuella(err, conn);
+        } else {
+          this.avisar(`No se pudo conectar: ${motivo(err)}`, true);
+        }
       }
     }
+  }
+
+  private pedirHuella(err: HuellaFtp, conn: ConexionFtp, probar?: { clave?: string }): void {
+    this.pendiente = { req: ++this.reqHuella, huella: err.huella, conn, probar };
+    this.post({
+      type: "huella",
+      req: this.reqHuella,
+      servidor: `${conn.host}:${conn.puerto}`,
+      huella: err.huella,
+      anterior: err.anterior,
+    });
+  }
+
+  /** La sesión abierta se topó con otra huella (reconexión): se cierra todo antes de preguntar. */
+  private huellaEnSesion(err: unknown): boolean {
+    const conn = this.conectada;
+    if (!(err instanceof HuellaFtp) || !conn) {
+      return false;
+    }
+    this.desconectar();
+    this.pedirHuella(err, conn);
+    return true;
+  }
+
+  private async responderHuella(req: number, aceptar: boolean): Promise<void> {
+    const p = this.pendiente;
+    if (!p || p.req !== req) {
+      return;
+    }
+    this.pendiente = undefined;
+    if (!aceptar) {
+      if (p.probar) {
+        this.post({ type: "formulario", error: true, text: "Huella no aceptada: no se ha conectado." });
+      } else {
+        this.avisar("Huella no aceptada: no se ha conectado.", true);
+      }
+      return;
+    }
+    if (p.probar) {
+      this.probada = { destino: destinoDe(p.conn), huella: p.huella };
+      return this.probar(p.conn, p.probar.clave);
+    }
+    const actual = leerConexiones().conexiones.find((c) => c.id === p.conn.id);
+    if (!actual || actual.cifrado !== "sftp" || destinoDe(actual) !== destinoDe(p.conn)) {
+      this.avisar("La conexión cambió mientras tanto: la huella no se ha guardado.", true);
+      return;
+    }
+    this.cerrarSesiones();
+    await guardarHuella(actual.id, p.huella);
+    await this.conectar(actual.id);
+  }
+
+  /** La huella que corresponde a lo escrito: la aceptada al probar o la guardada para ese servidor. */
+  private huellaPara(conn: ConexionFtp): string | undefined {
+    if (conn.cifrado !== "sftp") {
+      return undefined;
+    }
+    if (this.probada?.destino === destinoDe(conn)) {
+      return this.probada.huella;
+    }
+    const guardada = leerConexiones().conexiones.find((c) => c.id === conn.id);
+    return guardada && guardada.cifrado === "sftp" && destinoDe(guardada) === destinoDe(conn) ? guardada.huella : undefined;
   }
 
   private postListado(lado: Lado, req: number, dir: string, entradas: EntradaFtp[]): void {
@@ -459,6 +567,9 @@ export class FtpPanel {
         this.postListado(lado, req, dir, entradas);
       }
     } catch (err) {
+      if (lado === "remoto" && sesion === this.sesion && this.huellaEnSesion(err)) {
+        return;
+      }
       if (lado === "local" || sesion === this.sesion) {
         this.post({ type: "listado", lado, req, ruta: dir, padre: "", entradas: [], error: motivo(err) });
       }
@@ -474,8 +585,12 @@ export class FtpPanel {
       }
     }
     const id = conn.id || randomUUID();
+    const huella = this.huellaPara(conn);
     try {
-      await guardarConexion({ ...conn, id, rutaLocal: conn.rutaLocal || this.rutaDefecto() }, clave);
+      await guardarConexion(
+        { ...conn, id, rutaLocal: conn.rutaLocal || this.rutaDefecto(), ...(huella ? { huella } : {}) },
+        clave
+      );
     } catch (err) {
       // El store valida (nombre duplicado incluido) y da el mensaje listo.
       this.post({ type: "formulario", error: true, text: motivo(err) });
@@ -485,6 +600,7 @@ export class FtpPanel {
     if (this.conectada || this.conectando) {
       this.cerrarSesiones();
     }
+    this.probada = this.pendiente = undefined;
     await this.elegir(id);
     this.post({ type: "guardada" });
     this.sendState();
@@ -492,12 +608,27 @@ export class FtpPanel {
 
   private async probar(conn: ConexionFtp, clave?: string): Promise<void> {
     let prueba: SesionFtp | undefined;
+    const formulario = this.formulario;
     try {
-      prueba = new SesionFtp(conn, clave ?? (conn.id ? claveDe(conn.id) : ""));
+      const huella = this.huellaPara(conn);
+      // La guardada solo vale si sigue siendo lo mismo (contraseña o frase de paso), como al guardar.
+      const antes = leerConexiones().conexiones.find((c) => c.id === conn.id);
+      const guardada = antes && !!antes.rutaClave === !!conn.rutaClave ? claveDe(antes.id) : "";
+      prueba = new SesionFtp({ ...conn, ...(huella ? { huella } : {}) }, clave ?? guardada);
       const n = (await prueba.listar(conn.rutaRemota)).length;
-      this.post({ type: "formulario", text: `Conexión correcta: ${n} elemento(s) en ${conn.rutaRemota}.` });
+      if (formulario === this.formulario) {
+        this.post({ type: "formulario", text: `Conexión correcta: ${n} elemento(s) en ${conn.rutaRemota}.` });
+      }
     } catch (err) {
-      this.post({ type: "formulario", error: true, text: `No se pudo conectar: ${motivo(err)}` });
+      if (formulario !== this.formulario) {
+        return;
+      }
+      if (err instanceof HuellaFtp) {
+        this.post({ type: "formulario", text: "Falta aceptar la huella del servidor." });
+        this.pedirHuella(err, conn, { clave });
+      } else {
+        this.post({ type: "formulario", error: true, text: `No se pudo conectar: ${motivo(err)}` });
+      }
     } finally {
       prueba?.cerrar();
     }
@@ -542,7 +673,7 @@ export class FtpPanel {
         if (sesion === this.sesion) {
           this.post({ type: "conflicto", dir, rutas: a.rutas, destino, existentes: err.rutas });
         }
-      } else {
+      } else if (!(sesion === this.sesion && this.huellaEnSesion(err))) {
         // Tras un corte o un error la conexión puede quedar a medias: la siguiente abre otra.
         this.xfer?.cerrar();
         this.xfer = undefined;
@@ -644,19 +775,29 @@ export class FtpPanel {
         this.sendState();
         return;
       case "examinar": {
+        const clave = a.que === "clave";
         const [uri] =
           (await vscode.window.showOpenDialog({
-            canSelectFiles: false,
-            canSelectFolders: true,
+            canSelectFiles: clave,
+            canSelectFolders: !clave,
             canSelectMany: false,
-            openLabel: "Elegir carpeta",
+            openLabel: clave ? "Elegir clave privada" : "Elegir carpeta",
             defaultUri: vscode.Uri.file(this.rutaDefecto()),
           })) ?? [];
         if (uri) {
-          this.post({ type: "carpeta", ruta: uri.fsPath });
+          this.post({ type: a.que, ruta: uri.fsPath });
         }
         return;
       }
+      case "huella":
+        return this.responderHuella(a.req, a.aceptar);
+      case "cerrarFormulario":
+        this.formulario++;
+        this.probada = undefined;
+        if (this.pendiente?.probar) {
+          this.pendiente = undefined;
+        }
+        return;
       case "listar":
         return this.listar(a.lado, a.ruta, a.req);
       case "abrir":

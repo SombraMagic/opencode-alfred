@@ -71,18 +71,24 @@
       <label>Puerto<input id="f-puerto" class="ftp-input ftp-port" type="number" min="1" max="65535" /></label>
     </div>
     <label>Usuario<input id="f-usuario" class="ftp-input" maxlength="255" autocomplete="off" spellcheck="false" /></label>
-    <label>Contraseña<input id="f-clave" class="ftp-input" type="password" maxlength="1024" autocomplete="new-password" /></label>
-    <label>Cifrado
+    <label><span id="f-clave-label">Contraseña</span><input id="f-clave" class="ftp-input" type="password" maxlength="1024" autocomplete="new-password" /></label>
+    <label>Protocolo
       <select id="f-cifrado" class="ftp-input">
-        <option value="no">Sin cifrar</option>
+        <option value="no">FTP sin cifrar</option>
         <option value="explicito">FTPS explícito</option>
         <option value="implicito">FTPS implícito</option>
+        <option value="sftp">SFTP (SSH)</option>
       </select>
     </label>
     <p id="f-plain" class="ftp-warn" hidden>Sin cifrar, la contraseña viaja en claro por la red.</p>
     <div id="f-cert-wrap" hidden>
       <label class="ftp-check"><input id="f-cert" type="checkbox" /> Aceptar certificado no válido</label>
       <p id="f-cert-warn" class="ftp-warn" hidden>No se comprobará la identidad del servidor: alguien en medio podría suplantarlo.</p>
+    </div>
+    <div id="f-key-wrap" hidden>
+      <label>Clave privada (opcional)
+        <span class="ftp-row"><input id="f-rutaclave" class="ftp-input grow" spellcheck="false" autocomplete="off" /><button id="f-key-browse" class="ghost-btn" type="button">EXAMINAR</button></span>
+      </label>
     </div>
     <label>Ruta local de inicio
       <span class="ftp-row"><input id="f-local" class="ftp-input grow" spellcheck="false" /><button id="f-browse" class="ghost-btn" type="button">EXAMINAR</button></span>

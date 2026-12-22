@@ -9,7 +9,7 @@ La extensión está pensada y orientada a **opencode**. Claude Code y Codex son
 | --- | --- |
 | [ESTADO.md](ESTADO.md) | Estado actual, qué está probado y próximos pasos |
 | [DESARROLLO.md](DESARROLLO.md) | Estructura del repositorio, comandos, depuración y empaquetado |
-| [MCP_FTP.md](MCP_FTP.md) | Uso del FTP desde cualquier agente con el MCP de Alfred |
+| [MCP_FTP.md](MCP_FTP.md) | Uso de FTP y SFTP desde cualquier agente con el MCP de Alfred |
 | [CHANGELOG.md](CHANGELOG.md) | Qué trajo cada versión publicada |
 | [../LICENSE](../LICENSE) | Licencia MIT |
 | [../Codigo_Fuente/README.md](../Codigo_Fuente/README.md) | Guía de uso completa: paneles y ajustes |

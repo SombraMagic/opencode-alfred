@@ -415,7 +415,9 @@
       const padre = !base ? p.root : base.e.tipo === "carpeta" ? base.e.ruta : base.dir;
       const sesion = st.sesion;
       const r = await preguntar({ title: "NUEVA CARPETA", text: "Dentro de " + padre, input: "", buttons: [["ok", "CREAR"]] });
-      if (r && r.value.trim() && sesion === st.sesion) act({ type: "crearCarpeta", lado: p.lado, padre, nombre: r.value });
+      if (!r || !r.value.trim() || sesion !== st.sesion) return;
+      if (p.lado === "remoto" && r.value !== r.value.trim()) return aviso("El nombre de la carpeta no puede empezar ni terminar en espacio.", true);
+      act({ type: "crearCarpeta", lado: p.lado, padre, nombre: r.value });
     } else if (op === "rename" && sel.length === 1) {
       const { e } = sel[0];
       const sesion = st.sesion;
@@ -542,6 +544,7 @@
     cerrarAsk(null);
     volverA = document.activeElement;
     $("ask-title").textContent = o.title;
+    $("ask-modal").classList.toggle("alerta", !!o.alerta);
     $("ask-text").textContent = o.text;
     $("ask-list").replaceChildren(...(o.list || []).map((t) => el("li", "", t)));
     const input = $("ask-input");
@@ -583,20 +586,41 @@
     act({ type: "transferir", dir: m.dir, rutas: m.rutas, destino: m.destino, siExiste: r.id });
   }
 
+  // ── Huella SSH ───────────────────────────────────────────
+  async function onHuella(m) {
+    const cambiada = !!m.anterior;
+    const r = await preguntar({
+      title: cambiada ? "¡LA HUELLA DEL SERVIDOR HA CAMBIADO!" : "HUELLA DEL SERVIDOR",
+      alerta: cambiada,
+      text: cambiada
+        ? m.servidor + " presenta otra huella. Puede que hayan reinstalado el servidor o que alguien esté interceptando la conexión. No aceptes sin confirmarlo con tu proveedor."
+        : "Primera conexión con " + m.servidor + ". Comprueba que coincide con la que publica tu proveedor.",
+      list: cambiada ? ["Aceptada antes: " + m.anterior, "Recibida ahora: " + m.huella] : [m.huella],
+      buttons: [["ok", "ACEPTAR Y CONECTAR", cambiada ? "danger" : ""]],
+    });
+    act({ type: "huella", req: m.req, aceptar: !!r });
+  }
+
   // ── Formulario de conexión ───────────────────────────────
   const F = {
     nombre: $("f-nombre"), host: $("f-host"), puerto: $("f-puerto"), usuario: $("f-usuario"), clave: $("f-clave"),
-    cifrado: $("f-cifrado"), cert: $("f-cert"), local: $("f-local"), remota: $("f-remota"),
+    cifrado: $("f-cifrado"), cert: $("f-cert"), local: $("f-local"), remota: $("f-remota"), rutaClave: $("f-rutaclave"),
   };
+  const PUERTOS = { no: 21, explicito: 21, implicito: 990, sftp: 22 };
   let editando = "";
+  let teniaClave = false; // La conexión editada usa clave privada: lo guardado es su frase de paso.
   let puertoTocado = false;
   let formVolver = null;
 
   function avisosForm() {
     const c = F.cifrado.value;
     $("f-plain").hidden = c !== "no";
-    $("f-cert-wrap").hidden = c === "no";
+    $("f-cert-wrap").hidden = c === "no" || c === "sftp";
+    $("f-key-wrap").hidden = c !== "sftp";
+    $("f-clave-label").textContent = c === "sftp" && F.rutaClave.value.trim() ? "Frase de paso de la clave (si tiene)" : "Contraseña";
     $("f-cert-warn").hidden = !F.cert.checked;
+    const usaClave = c === "sftp" && !!F.rutaClave.value.trim();
+    F.clave.placeholder = !editando ? "" : usaClave === teniaClave ? "sin cambios" : "vacía si no la escribes";
   }
   function mensajeForm(text, error) {
     $("f-msg").textContent = text;
@@ -611,12 +635,13 @@
     F.puerto.value = c ? c.puerto : 21;
     F.usuario.value = c ? c.usuario : "";
     F.clave.value = "";
-    F.clave.placeholder = c ? "sin cambios" : "";
+    teniaClave = !!(c && c.cifrado === "sftp" && c.rutaClave);
     F.cifrado.value = c ? c.cifrado : "explicito";
     F.cert.checked = !!(c && c.certInvalido);
+    F.rutaClave.value = (c && c.rutaClave) || "";
     F.local.value = c ? c.rutaLocal : st.rutaDefecto;
     F.remota.value = c ? c.rutaRemota : "/";
-    puertoTocado = !!c && c.puerto !== 21 && c.puerto !== 990;
+    puertoTocado = !!c && c.puerto !== PUERTOS[c.cifrado];
     mensajeForm("");
     avisosForm();
     $("form-modal").hidden = false;
@@ -626,6 +651,7 @@
     if ($("form-modal").hidden) return;
     F.clave.value = "";
     $("form-modal").hidden = true;
+    act({ type: "cerrarFormulario" });
     if (formVolver) formVolver.focus();
   }
   const CORTE = "Hay una transferencia en curso: si sigues, se cancela y un fichero puede quedar a medias en el servidor.";
@@ -636,10 +662,11 @@
   async function enviarForm(type) {
     const conn = {
       nombre: F.nombre.value.trim(), host: F.host.value.trim(), puerto: Number(F.puerto.value), usuario: F.usuario.value,
-      cifrado: F.cifrado.value, certInvalido: F.cert.checked && F.cifrado.value !== "no",
+      cifrado: F.cifrado.value, certInvalido: F.cert.checked && !$("f-cert-wrap").hidden,
       rutaLocal: F.local.value.trim() ? F.local.value : "", rutaRemota: F.remota.value.trim() ? F.remota.value : "/",
     };
     if (editando) conn.id = editando;
+    if (conn.cifrado === "sftp" && F.rutaClave.value.trim()) conn.rutaClave = F.rutaClave.value;
     if (!conn.nombre || !conn.host) return mensajeForm("Faltan el nombre y el servidor.", true);
     if (type === "guardar" && !(await puedeCortar())) return;
     mensajeForm(type === "probar" ? "Probando…" : "Guardando…");
@@ -649,14 +676,16 @@
   }
   F.puerto.addEventListener("input", () => (puertoTocado = true));
   F.cifrado.addEventListener("change", () => {
-    if (!puertoTocado) F.puerto.value = F.cifrado.value === "implicito" ? 990 : 21;
+    if (!puertoTocado) F.puerto.value = PUERTOS[F.cifrado.value];
     avisosForm();
   });
   F.cert.addEventListener("change", avisosForm);
+  F.rutaClave.addEventListener("input", avisosForm);
+  $("f-key-browse").addEventListener("click", () => act({ type: "examinar", que: "clave" }));
   $("form").addEventListener("submit", (e) => { e.preventDefault(); enviarForm("guardar"); });
   $("f-test").addEventListener("click", () => enviarForm("probar"));
   $("f-cancel").addEventListener("click", cerrarForm);
-  $("f-browse").addEventListener("click", () => act({ type: "examinar" }));
+  $("f-browse").addEventListener("click", () => act({ type: "examinar", que: "carpeta" }));
 
   document.addEventListener("keydown", (e) => {
     const modal = !$("ask-modal").hidden ? $("ask-modal") : !$("form-modal").hidden ? $("form-modal") : null;
@@ -703,6 +732,8 @@
   }
   $("notice").addEventListener("click", () => ($("notice").hidden = true));
 
+  const PROTOCOLO = { no: "FTP", explicito: "FTPS", implicito: "FTPS", sftp: "SFTP" };
+
   function onState(m) {
     const antes = st;
     const prevConn = antes.conexiones.find((c) => c.id === antes.activa);
@@ -711,7 +742,7 @@
     sel.replaceChildren(
       ...(m.conexiones.length
         ? m.conexiones.map((c) => {
-            const o = el("option", "", c.nombre);
+            const o = el("option", "", c.nombre + " · " + PROTOCOLO[c.cifrado]);
             o.value = c.id;
             return o;
           })
@@ -722,7 +753,8 @@
     $("btn-connect").textContent = m.conectada ? "DESCONECTAR" : m.conectando ? "CANCELAR" : "CONECTAR";
     $("btn-connect").disabled = !m.activa;
     $("btn-edit").disabled = $("btn-del").disabled = !m.activa;
-    $("status").textContent = m.conectada ? "CONECTADO" : m.conectando ? "CONECTANDO…" : "DESCONECTADO";
+    const abierta = m.conexiones.find((c) => c.id === m.conectada);
+    $("status").textContent = m.conectada ? "CONECTADO" + (abierta ? " · " + PROTOCOLO[abierta.cifrado] : "") : m.conectando ? "CONECTANDO…" : "DESCONECTADO";
     $("status").className = "hud-status" + (m.conectada ? " ok" : m.conectando ? " busy" : "");
 
     if (antes.sesion !== m.sesion) {
@@ -746,6 +778,8 @@
       case "guardada": cerrarForm(); break;
       case "formulario": if (!$("form-modal").hidden) mensajeForm(m.text, m.error); break;
       case "carpeta": F.local.value = m.ruta; break;
+      case "clave": F.rutaClave.value = m.ruta; avisosForm(); break;
+      case "huella": onHuella(m); break;
       case "progreso": onProgreso(m); break;
       case "conflicto": onConflicto(m); break;
       case "fin": {
