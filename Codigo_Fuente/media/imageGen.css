@@ -676,6 +676,37 @@ select.gen-input {
   outline: none;
 }
 
+/* ── Referencias: hasta 4 miniaturas soltadas desde el historial ── */
+.gen-refs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 58px;
+  padding: 4px;
+  border: 1px dashed var(--line);
+  overflow-x: auto;
+}
+
+.gen-refs.over {
+  border-color: var(--neon);
+  box-shadow: 0 0 8px var(--neon-dim);
+}
+
+.gen-refs-empty {
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  color: var(--text-soft);
+}
+
+.gen-ref-img {
+  display: block;
+  width: 78px;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  background: var(--bg-soft);
+  border: 1px solid var(--line-soft);
+}
+
 /* ── Ventanas bajas: la forma se aprieta, no se oculta ningún control ── */
 /* Con la cabecera, el historial y el formulario de ComfyUI, el panel mide 633 px
    de alto; por debajo de eso sobra scroll aunque la vista previa ya esté topada. */

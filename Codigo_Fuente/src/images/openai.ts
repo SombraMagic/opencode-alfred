@@ -3,6 +3,9 @@
  * la API de VS Code. La clave llega como argumento y no se registra en ningún sitio.
  */
 
+import { readFile } from "node:fs/promises";
+import { basename, extname } from "node:path";
+
 const DEFAULT_BASE = "https://api.openai.com";
 /** Una imagen puede tardar; el resto de peticiones del panel no esperan tanto. */
 const TIMEOUT_MS = 180_000;
@@ -32,6 +35,8 @@ export interface OpenAiRequest {
   height: number;
   /** Base del servicio (`https://api.openai.com`, `http://localhost:8000/v1`…). */
   baseUrl?: string;
+  /** Imágenes de referencia (rutas): con ellas se llama a `/images/edits` en vez de `/images/generations`. */
+  references?: string[];
 }
 
 /** Imagen generada y el aviso de tamaño, si hubo que moverlo al de por defecto. */
@@ -51,6 +56,11 @@ export function endpointOf(baseUrl?: string): string {
     return base;
   }
   return /\/v\d+$/.test(base) ? `${base}/images/generations` : `${base}/v1/images/generations`;
+}
+
+/** Endpoint de edición: el de generación con `generations` sustituido por `edits`. */
+export function editsEndpointOf(baseUrl?: string): string {
+  return endpointOf(baseUrl).replace(/\/images\/generations$/, "/images/edits");
 }
 
 function clampSide(raw: number): number {
@@ -107,7 +117,8 @@ export async function generateImage(req: OpenAiRequest): Promise<OpenAiResult> {
   if (!MODEL_RE.test(req.model)) {
     throw new Error(`Modelo de imagen no válido: ${req.model}.`);
   }
-  const endpoint = endpointOf(req.baseUrl);
+  const refs = req.references ?? [];
+  const endpoint = refs.length ? editsEndpointOf(req.baseUrl) : endpointOf(req.baseUrl);
 
   // Con un modelo conocido, un tamaño que no admite cae al de por defecto y se avisa;
   // con uno escrito a mano se manda el tamaño pedido tal cual (acotado).
@@ -132,13 +143,31 @@ export async function generateImage(req: OpenAiRequest): Promise<OpenAiResult> {
   if (req.model === "dall-e-3" || req.model === "dall-e-2") {
     body.response_format = "b64_json";
   }
+  const headers: Record<string, string> = { authorization: `Bearer ${req.key}` };
+  let payload: string | FormData;
+  if (refs.length) {
+    // Con referencias: multipart con una `image[]` por imagen; el `content-type` lo pone fetch.
+    const form = new FormData();
+    for (const [name, value] of Object.entries(body)) {
+      form.append(name, String(value));
+    }
+    for (const file of refs) {
+      const ext = extname(file).toLowerCase();
+      const type = ext === ".webp" ? "image/webp" : ext === ".png" ? "image/png" : "image/jpeg";
+      form.append("image[]", new Blob([await readFile(file)], { type }), basename(file));
+    }
+    payload = form;
+  } else {
+    headers["content-type"] = "application/json";
+    payload = JSON.stringify(body);
+  }
 
   let res: Response;
   try {
     res = await fetch(endpoint, {
       method: "POST",
-      headers: { authorization: `Bearer ${req.key}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
+      headers,
+      body: payload,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (err) {
@@ -153,7 +182,10 @@ export async function generateImage(req: OpenAiRequest): Promise<OpenAiResult> {
       | undefined;
     const text =
       typeof detail?.error?.message === "string" ? detail.error.message : `HTTP ${res.status}`;
-    throw new Error(`El servicio respondió ${res.status} en ${endpoint}: ${text}`);
+    const hint = refs.length
+      ? " Con imágenes de referencia se usa /images/edits: puede que el servicio no lo admita; quita las referencias."
+      : "";
+    throw new Error(`El servicio respondió ${res.status} en ${endpoint}: ${text}${hint}`);
   }
 
   const data = (await res.json().catch(() => {
@@ -206,7 +238,7 @@ const POLL_TOTAL_MS = 5 * 60_000;
  * la URL de la imagen. `base` es el endpoint de generación sin `/images/generations`.
  */
 async function pollTask(endpoint: string, key: string, taskId: string): Promise<string> {
-  const url = `${endpoint.replace(/\/images\/generations$/, "")}/tasks/${taskId}`;
+  const url = `${endpoint.replace(/\/images\/(generations|edits)$/, "")}/tasks/${taskId}`;
   const deadline = Date.now() + POLL_TOTAL_MS;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, POLL_EVERY_MS));

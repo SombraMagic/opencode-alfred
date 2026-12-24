@@ -27,6 +27,7 @@ import {
   writeImageShare,
 } from "../images/share";
 import type { ImageShare } from "../images/share";
+import { MAX_REFS, readRefs, refsFile, writeRefs } from "../images/refs";
 import { setActivity } from "./activity";
 import { currentTheme, themeLinks, themeScript } from "./theme";
 
@@ -106,6 +107,8 @@ export interface ImageGenState {
   source: { url: string; name: string } | null;
   current: GeneratedImage | null;
   history: GeneratedImage[];
+  /** Imágenes de referencia del contenedor (hasta 4), en orden. */
+  refs: Array<{ url: string; file: string }>;
   busy: boolean;
   progress: string;
   message: string;
@@ -121,6 +124,7 @@ export type ImageGenAction =
   | { type: "refresh" }
   | { type: "pickSource" }
   | { type: "clearSource" }
+  | { type: "setRefs"; files: string[] }
   | {
       type: "generate";
       prompt: string;
@@ -159,6 +163,7 @@ const ACTION_TYPES = new Set<string>([
   "refresh",
   "pickSource",
   "clearSource",
+  "setRefs",
   "generate",
   "saveAs",
   "copy",
@@ -288,6 +293,10 @@ function parseAction(raw: unknown): ImageGenAction | undefined {
     case "refreshHistory":
     case "openFolder":
       return { type: action.type };
+    case "setRefs":
+      return Array.isArray(action.files) && action.files.every((f) => typeof f === "string")
+        ? { type: "setRefs", files: (action.files as string[]).slice(0, MAX_REFS) }
+        : undefined;
     case "setProvider":
       return action.provider === "comfyui" || action.provider === "openai" || action.provider === "codex"
         ? { type: "setProvider", provider: action.provider }
@@ -605,6 +614,8 @@ export class ImageGenPanel {
 
     // El MCP corre en otro proceso: publica cada imagen y aquí se reflejan los prompts.
     watchFile(shotFile(), { interval: 1000 }, () => void this.applyShot().catch(() => undefined));
+    // Las referencias las puede cambiar también el MCP (`imagen_referencias`).
+    watchFile(refsFile(), { interval: 1000 }, () => void this.update().catch(() => undefined));
     void this.applyLastShot().catch(() => undefined);
 
     // PNG añadidos o borrados desde fuera (el Explorador, el MCP u otra aplicación): se
@@ -752,6 +763,20 @@ export class ImageGenPanel {
       case "clearSource":
         this.source = undefined;
         return;
+      case "setRefs": {
+        // Solo valen ficheros de la carpeta de imágenes: lo que ya es referencia (puede ser
+        // WebP, de un MCP) o lo que pasa `insideImages`. Sin repetidos y con tope de 4.
+        const actuales = await readRefs(this.dir());
+        const files: string[] = [];
+        for (const file of action.files) {
+          const ok = actuales.find((f) => samePath(f, file)) ?? (await this.insideImages(file));
+          if (!files.some((f) => samePath(f, ok))) {
+            files.push(ok);
+          }
+        }
+        await writeRefs(files);
+        return;
+      }
       case "generate":
         await this.generate(action);
         return;
@@ -861,8 +886,16 @@ export class ImageGenPanel {
     try {
       let bytes: Buffer;
       let note = "";
+      const refs = await readRefs(this.dir());
       if (this.settings.provider === "comfyui") {
         this.postProgress("Conectando…");
+        // SDXL: la imagen de partida explícita manda; si no hay, la primera referencia.
+        if (refs.length && this.source) {
+          note = "Hay imagen de partida: se ignoraron las referencias.";
+        } else if (refs.length > 1) {
+          note = "ComfyUI solo usa la primera referencia; se ignoraron las demás.";
+        }
+        const source = this.source?.bytes ?? (refs[0] ? await readFile(refs[0]) : undefined);
         // La imagen de partida solo cuenta en ComfyUI; en OpenAI se ignora.
         bytes = await generateComfy({
           url: this.settings.url,
@@ -876,7 +909,7 @@ export class ImageGenPanel {
           seed: action.seed,
           steps: action.steps,
           cfg: action.cfg,
-          source: this.source?.bytes,
+          source,
           denoise: action.denoise,
           onProgress: (text) => this.postProgress(text),
         });
@@ -888,6 +921,7 @@ export class ImageGenPanel {
             prompt: action.prompt,
             width: action.width,
             height: action.height,
+            references: refs,
             signal: this.abort.signal,
             onProgress: (text) => this.postProgress(text),
           })
@@ -905,6 +939,7 @@ export class ImageGenPanel {
           width: action.width,
           height: action.height,
           baseUrl: this.settings.openaiUrl,
+          references: refs,
         });
         bytes = result.bytes;
         note = result.message;
@@ -1153,6 +1188,10 @@ export class ImageGenPanel {
       source: this.source ? { url: this.source.url, name: this.source.name } : null,
       current: current ? this.toState(current) : null,
       history: history.map((entry) => this.toState(entry)),
+      refs: (await readRefs(this.dir())).map((file) => ({
+        url: this.panel.webview.asWebviewUri(vscode.Uri.file(file)).toString(),
+        file,
+      })),
       busy: this.busy,
       progress: this.progress,
       message: this.message,
@@ -1199,6 +1238,7 @@ export class ImageGenPanel {
   private release(): void {
     this.abort?.abort();
     unwatchFile(shotFile());
+    unwatchFile(refsFile());
     unwatchFile(this.watchedDir);
     if (ImageGenPanel.current === this) {
       ImageGenPanel.current = undefined;

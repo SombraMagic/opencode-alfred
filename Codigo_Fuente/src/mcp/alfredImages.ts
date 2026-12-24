@@ -4,9 +4,11 @@
  * llegan por el estado compartido de `%APPDATA%\voz`.
  */
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { catalog, generate } from "../images/comfy";
 import { generateCodex } from "../images/codex";
 import { generateImage } from "../images/openai";
+import { importRef, MAX_REFS, readRefs, writeRefs } from "../images/refs";
 import {
   checkImageShare,
   imageSize,
@@ -30,7 +32,7 @@ export const IMAGE_TOOLS = [
   {
     name: "generar_imagen",
     description:
-      "Genera una imagen con el generador que la persona compartió (ComfyUI, OpenAI o Codex) y la guarda en su carpeta de imágenes. Solo funciona mientras esté compartido: si no, devuelve un aviso y no genera nada.",
+      "Genera una imagen con el generador que la persona compartió (ComfyUI, OpenAI o Codex) y la guarda en su carpeta de imágenes. Si hay imágenes de referencia en el contenedor (ver `imagen_referencias`), las usa: OpenAI y Codex las reciben todas; ComfyUI solo la primera, como imagen de partida. Solo funciona mientras esté compartido: si no, devuelve un aviso y no genera nada.",
     inputSchema: {
       type: "object",
       properties: {
@@ -53,6 +55,22 @@ export const IMAGE_TOOLS = [
         },
       },
       required: ["prompt"],
+    },
+  },
+  {
+    name: "imagen_referencias",
+    description:
+      "Lee o fija las imágenes de referencia (hasta 4) que usará `generar_imagen` y que el panel enseña en REFERENCIAS. Con `files` las sustituye todas (lista vacía = vaciar); sin `files` solo las lista. Cada ruta debe ser un PNG, JPEG o WebP de hasta 20 MiB; si está fuera de la carpeta de imágenes del panel se copia dentro. Solo funciona con el generador compartido.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        files: {
+          type: "array",
+          maxItems: MAX_REFS,
+          items: { type: "string" },
+          description: "Rutas absolutas de las imágenes (0 a 4). Omitir para solo leer.",
+        },
+      },
     },
   },
   {
@@ -91,6 +109,7 @@ async function generarImagen(args: Record<string, unknown>): Promise<string> {
     typeof args.negative === "string" ? args.negative.trim().slice(0, MAX_PROMPT) : "";
   const width = side(args.width);
   const height = side(args.height);
+  const references = await readRefs(share.imagenesDir);
 
   let bytes: Buffer;
   let note = "";
@@ -111,13 +130,19 @@ async function generarImagen(args: Record<string, unknown>): Promise<string> {
         width,
         height,
         loras: [],
+        // ComfyUI (SDXL) solo admite una imagen de partida: la primera referencia.
+        source: references[0] ? await readFile(references[0]) : undefined,
       });
+      if (references.length > 1) {
+        note = "ComfyUI solo usa la primera referencia; se ignoraron las demás.";
+      }
     } else if (share.provider === "codex") {
       bytes = (
         await generateCodex({
           prompt: negative ? `${prompt}\nEvitar: ${negative}` : prompt,
           width,
           height,
+          references,
         })
       ).bytes;
     } else {
@@ -129,6 +154,7 @@ async function generarImagen(args: Record<string, unknown>): Promise<string> {
         width,
         height,
         baseUrl: share.openaiUrl,
+        references,
       });
       bytes = result.bytes;
       note = [result.message, negative ? "OpenAI no usa prompt negativo." : ""]
@@ -143,6 +169,34 @@ async function generarImagen(args: Record<string, unknown>): Promise<string> {
   } finally {
     await publishWork(false);
   }
+}
+
+/** `imagen_referencias`: valida y copia cada ruta a la carpeta de imágenes y guarda la lista. */
+async function imagenReferencias(args: Record<string, unknown>): Promise<string> {
+  const share = readImageShare();
+  if (!share || !share.enabled) {
+    throw new Error(NOT_SHARED);
+  }
+  if (!share.imagenesDir) {
+    throw new Error("La carpeta de imágenes compartida no es válida.");
+  }
+  if (args.files !== undefined) {
+    if (!Array.isArray(args.files) || args.files.some((f) => typeof f !== "string")) {
+      throw new Error("`files` debe ser una lista de rutas.");
+    }
+    const wanted = [...new Set(args.files as string[])];
+    if (wanted.length > MAX_REFS) {
+      throw new Error(`Solo se admiten ${MAX_REFS} imágenes de referencia.`);
+    }
+    // Todas se validan antes de guardar: si una falla no queda la lista a medias.
+    const files: string[] = [];
+    for (const file of wanted) {
+      files.push(await importRef(share.imagenesDir, file));
+    }
+    await writeRefs(files);
+  }
+  const list = await readRefs(share.imagenesDir);
+  return list.length ? `Referencias (${list.length}):\n${list.join("\n")}` : "Sin imágenes de referencia.";
 }
 
 /** `consultar_estado`: información, no error, aunque esté apagado. */
@@ -160,6 +214,7 @@ async function consultarEstado(): Promise<string> {
 
 const IMAGE_CALLS: Record<string, (args: Record<string, unknown>) => Promise<string>> = {
   generar_imagen: generarImagen,
+  imagen_referencias: imagenReferencias,
   consultar_estado: consultarEstado,
 };
 

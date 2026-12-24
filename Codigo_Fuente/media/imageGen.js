@@ -59,6 +59,8 @@
     clearHistory: $("btn-clear-history"),
     folder: $("btn-folder"),
     reloadHistory: $("btn-reload-history"),
+    refs: $("refs"),
+    refsEmpty: $("refs-empty"),
   };
 
   const MAX_LORAS = 8;
@@ -80,6 +82,9 @@
   let claveModelos = "";
   let claveLoras = "";
   let claveHistorial = "";
+  let claveRefs = "";
+  const MAX_REFS = 4;
+  const TIPO_REF = "application/x-alfred-ref";
   let claveFuente = "";
   let clavePreview = "";
   /** Los ajustes recordados se siembran una sola vez: después manda lo que haya escrito. */
@@ -283,6 +288,12 @@
       const celda = document.createElement("div");
       celda.className = "gen-hist-cell";
       celda.dataset.file = item.file;
+      // Se arrastra a REFERENCIAS; el host solo acepta ficheros del historial.
+      celda.draggable = true;
+      celda.addEventListener("dragstart", (ev) => {
+        ev.dataTransfer.setData(TIPO_REF, item.file);
+        ev.dataTransfer.effectAllowed = "copy";
+      });
 
       const boton = document.createElement("button");
       boton.type = "button";
@@ -293,6 +304,7 @@
       const imagen = document.createElement("img");
       imagen.src = item.url;
       imagen.alt = "";
+      imagen.draggable = false;
       boton.appendChild(imagen);
       boton.addEventListener("click", () => {
         pin = { url: item.url, file: item.file, width: item.width, height: item.height };
@@ -313,6 +325,77 @@
       el.history.appendChild(celda);
     }
   }
+
+  // ── Referencias ────────────────────────────────────────
+  function enviarRefs(files) {
+    act({ type: "setRefs", files });
+  }
+
+  function pintarRefs(lista) {
+    const clave = lista.map((item) => item.file).join("\u0000");
+    if (clave === claveRefs) {
+      return;
+    }
+    claveRefs = clave;
+    for (const hijo of [...el.refs.children]) {
+      if (hijo !== el.refsEmpty) {
+        hijo.remove();
+      }
+    }
+    el.refsEmpty.hidden = lista.length > 0;
+    for (const item of lista) {
+      const celda = document.createElement("div");
+      celda.className = "gen-hist-cell gen-ref";
+      celda.draggable = true;
+      celda.addEventListener("dragstart", (ev) => {
+        ev.dataTransfer.setData(TIPO_REF, item.file);
+        ev.dataTransfer.effectAllowed = "copyMove";
+      });
+      // Soltada fuera del contenedor (sin destino válido): se quita.
+      celda.addEventListener("dragend", (ev) => {
+        if (ev.dataTransfer.dropEffect === "none") {
+          enviarRefs(lista.filter((r) => r.file !== item.file).map((r) => r.file));
+        }
+      });
+      const imagen = document.createElement("img");
+      imagen.className = "gen-ref-img";
+      imagen.src = item.url;
+      imagen.alt = "";
+      imagen.draggable = false;
+      imagen.title = item.file;
+      const quitar = document.createElement("button");
+      quitar.type = "button";
+      quitar.className = "gen-hist-del";
+      quitar.title = "Quitar la referencia";
+      quitar.setAttribute("aria-label", "Quitar la referencia " + item.file);
+      quitar.innerHTML =
+        '<svg viewBox="0 0 24 24" width="9" height="9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>';
+      quitar.addEventListener("click", () =>
+        enviarRefs(lista.filter((r) => r.file !== item.file).map((r) => r.file))
+      );
+      celda.appendChild(imagen);
+      celda.appendChild(quitar);
+      el.refs.appendChild(celda);
+    }
+  }
+
+  el.refs.addEventListener("dragover", (ev) => {
+    if (ev.dataTransfer && ev.dataTransfer.types.includes(TIPO_REF)) {
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "copy";
+      el.refs.classList.add("over");
+    }
+  });
+  el.refs.addEventListener("dragleave", () => el.refs.classList.remove("over"));
+  el.refs.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    el.refs.classList.remove("over");
+    const file = ev.dataTransfer.getData(TIPO_REF);
+    const actuales = state && Array.isArray(state.refs) ? state.refs.map((r) => r.file) : [];
+    if (file && !actuales.includes(file) && actuales.length < MAX_REFS) {
+      enviarRefs([...actuales, file]);
+    }
+  });
 
   function marcarHistorial() {
     const visible = pin ? pin.file : state && state.current ? state.current.file : "";
@@ -480,6 +563,7 @@
     setBusy(next.busy === true, next.progress);
 
     pintarHistorial(Array.isArray(next.history) ? next.history : []);
+    pintarRefs(Array.isArray(next.refs) ? next.refs : []);
     pintarActual();
   }
 

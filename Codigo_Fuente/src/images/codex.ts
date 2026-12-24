@@ -13,13 +13,15 @@ import * as path from "node:path";
 import { desktopCodex } from "../agents/executable";
 
 const TIMEOUT_MS = 5 * 60_000;
-const COMMAND = "codex exec --json --ephemeral --skip-git-repo-check -s read-only -";
-const ARGS = ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-"];
+const HEAD_ARGS = ["exec", "--json", "--ephemeral", "--skip-git-repo-check"];
+const TAIL_ARGS = ["-s", "read-only", "-"];
 
 export interface CodexImageInput {
   prompt: string;
   width: number;
   height: number;
+  /** Imágenes de referencia (rutas absolutas): van con `-i` y se nombran en el prompt. */
+  references?: string[];
   signal?: AbortSignal;
   onProgress?: (text: string) => void;
 }
@@ -64,11 +66,19 @@ async function findPng(thread: string, since: number): Promise<string | undefine
 }
 
 export async function generateCodex(input: CodexImageInput): Promise<{ bytes: Buffer; note?: string }> {
+  const refs = input.references ?? [];
+  for (const file of refs) {
+    // Van como argumentos (y, con shell, entre comillas): nada que el shell pueda interpretar.
+    if (!path.isAbsolute(file) || /["%^&|<>$`\r\n]/.test(file) || !(await stat(file).catch(() => undefined))?.isFile()) {
+      throw new Error(`Imagen de referencia no válida: ${file}`);
+    }
+  }
   const request = [
     "Usa la herramienta de generación de imágenes UNA sola vez, con esta descripción:",
     "<<<",
     input.prompt,
     ">>>",
+    ...(refs.length ? ["Imágenes de referencia (adjuntas):", ...refs.map((f) => `- ${f}`)] : []),
     `Tamaño aproximado: ${input.width}x${input.height}. No escribas ficheros ni ejecutes comandos. Cuando termine, responde solo «hecho».`,
   ].join("\n");
   const cwd = await mkdtemp(path.join(os.tmpdir(), "alfred-codex-"));
@@ -76,7 +86,11 @@ export async function generateCodex(input: CodexImageInput): Promise<{ bytes: Bu
   try {
     const exe = desktopCodex();
     const options = { windowsHide: true, cwd };
-    const child = exe ? spawn(exe, ARGS, options) : spawn(COMMAND, { ...options, shell: true });
+    // `-i` admite varios valores: el `-s` que sigue lo corta, así `-` (stdin) no se lo traga.
+    const args = [...HEAD_ARGS, ...refs.flatMap((f) => ["-i", f]), ...TAIL_ARGS];
+    const child = exe
+      ? spawn(exe, args, options)
+      : spawn(["codex", ...args.map((a) => (refs.includes(a) ? `"${a}"` : a))].join(" "), { ...options, shell: true });
     let out = "";
     let err = "";
     let state: "aborted" | "timeout" | undefined;
