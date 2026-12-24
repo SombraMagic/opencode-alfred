@@ -61,13 +61,20 @@ export function codexInstructionsFile(
   return path.join(projectRoot, "AGENTS.md");
 }
 
-/** `<proyecto>/.codex`; `undefined` sin proyecto o si es la propia carpeta global. */
-function projectCodexDir(projectRoot: string | undefined): string | undefined {
-  if (!projectRoot) {
-    return undefined;
+/** Capas del proyecto, de la carpeta abierta a la raíz del repositorio. */
+function projectCodexDirs(root?: string): string[] {
+  const dirs: string[] = [];
+  if (!root) return dirs;
+  let current = path.resolve(root);
+  while (!isSamePath(current, os.homedir())) {
+    const dir = path.join(current, ".codex");
+    if (isSamePath(dir, codexHome())) break;
+    dirs.push(dir);
+    const parent = path.dirname(current);
+    if (parent === current || existsSync(path.join(current, ".git"))) break;
+    current = parent;
   }
-  const dir = path.join(projectRoot, ".codex");
-  return isSamePath(dir, codexHome()) ? undefined : dir;
+  return dirs;
 }
 
 /* --------------------------------- lectura -------------------------------- */
@@ -134,10 +141,12 @@ function readAgentFiles(dir: string, scope: "project" | "global"): ExplorerAgent
   return [...out.values()].sort(byName);
 }
 
-/** Forma antigua: `[agents.<nombre>]` en config.toml, siempre globales. */
-function readConfigAgents(text: string, file: string): ExplorerAgent[] {
+/** Roles declarados en config.toml. Se abren desde el Explorador. */
+function readConfigAgents(
+  text: string, file: string, scope: "project" | "global" = "global"
+): ExplorerAgent[] {
   return listTables(text, ["agents"]).map((name) =>
-    agentRow(name, "global", file, getValue(text, ["agents", name], "description"))
+    agentRow(name, scope, file, getValue(text, ["agents", name], "description"))
   );
 }
 
@@ -146,8 +155,13 @@ export function codexSubagents(projectRoot: string | undefined): {
   project: ExplorerAgent[];
   global: ExplorerAgent[];
 } {
-  const dir = projectCodexDir(projectRoot);
-  const project = dir ? readAgentFiles(path.join(dir, "agents"), "project") : [];
+  const byAgent = new Map<string, ExplorerAgent>();
+  for (const dir of projectCodexDirs(projectRoot)) {
+    for (const agent of readAgentFiles(path.join(dir, "agents"), "project")) {
+      if (!byAgent.has(agent.name)) byAgent.set(agent.name, agent);
+    }
+  }
+  const project = [...byAgent.values()].sort(byName);
   const shadowing = new Set(project.map((a) => a.name));
   const global = readAgentFiles(path.join(codexHome(), "agents"), "global").map((a) =>
     shadowing.has(a.name) ? { ...a, shadowed: true } : a
@@ -172,13 +186,13 @@ function readMcp(text: string, file: string, scope: "project" | "global"): Explo
     .sort(byName);
 }
 
-function readPlugins(text: string, file: string): ExplorerCatalogItem[] {
+function readPlugins(text: string, file: string, scope: "project" | "global"): ExplorerCatalogItem[] {
   return listTables(text, ["plugins"])
     .map((name) => {
       const at = name.lastIndexOf("@");
       return {
         name,
-        scope: "global" as const,
+        scope,
         enabled: getValue(text, ["plugins", name], "enabled") !== "false",
         detail: at > 0 ? name.slice(at + 1) : undefined,
         filePath: file,
@@ -189,12 +203,27 @@ function readPlugins(text: string, file: string): ExplorerCatalogItem[] {
 
 export function codexExplorer(
   projectRoot: string | undefined,
-  skills: ExplorerCatalogItem[] = []
+  skills: ExplorerCatalogItem[] = [],
+  liveMcp: ExplorerCatalogItem[] = []
 ): CodexExplorer {
   const file = codexConfigFile();
   const text = readText(file);
-  const dir = projectCodexDir(projectRoot);
-  const projectFile = dir ? path.join(dir, "config.toml") : undefined;
+  const layers = projectCodexDirs(projectRoot).map((dir) => {
+    const file = path.join(dir, "config.toml");
+    return { file, text: readText(file) };
+  });
+  const projectMcp = new Map<string, ExplorerCatalogItem>();
+  const projectPlugins = new Map<string, ExplorerCatalogItem>();
+  for (const layer of layers) {
+    for (const item of readPlugins(layer.text, layer.file, "project")) {
+      if (!projectPlugins.has(item.name)) projectPlugins.set(item.name, item);
+    }
+    for (const item of readMcp(layer.text, layer.file, "project")) {
+      if (!projectMcp.has(item.name)) projectMcp.set(item.name, item);
+    }
+  }
+  const mcp = [...readMcp(text, file, "global"), ...projectMcp.values()];
+  const declared = new Set(mcp.map((item) => item.name));
 
   const rollouts = projectRollouts(projectRoot);
   const tokens = tokensOf(rollouts);
@@ -216,11 +245,17 @@ export function codexExplorer(
     });
 
   const { project, global } = codexSubagents(projectRoot);
+  const projectNames = new Set(project.map((a) => a.name));
+  for (const layer of layers) {
+    for (const agent of readConfigAgents(layer.text, layer.file, "project")) {
+      if (projectNames.has(agent.name)) continue;
+      projectNames.add(agent.name);
+      project.push(agent);
+    }
+  }
   const taken = new Set(global.map((a) => a.name));
-  const shadowing = new Set(project.map((a) => a.name));
   const legacy = readConfigAgents(text, file)
-    .filter((a) => !taken.has(a.name))
-    .map((a) => (shadowing.has(a.name) ? { ...a, shadowed: true } : a));
+    .filter((a) => !taken.has(a.name));
   const main: ExplorerAgent = {
     ...agentRow(
       "CODEX",
@@ -233,16 +268,21 @@ export function codexExplorer(
   };
   return {
     agents: {
-      project: withActivity(project),
-      global: withActivity([...global, ...legacy].sort(byName)),
+      project: withActivity(project.sort(byName)),
+      global: withActivity([...global, ...legacy].sort(byName).map((agent) =>
+        projectNames.has(agent.name) ? { ...agent, shadowed: true } : agent
+      )),
       builtin: withActivity([main]),
     },
     mcp: [
-      ...readMcp(text, file, "global"),
-      ...(projectFile ? readMcp(readText(projectFile), projectFile, "project") : []),
-    ],
+      ...mcp,
+      ...liveMcp.filter((item) => !declared.has(item.name)),
+    ].sort(byName),
     skills,
-    plugins: readPlugins(text, file),
+    plugins: [
+      ...readPlugins(text, file, "global"),
+      ...projectPlugins.values(),
+    ],
     autoAccept: getValue(text, [], "approval_policy") === "never",
     activity,
     tokens,
@@ -296,6 +336,7 @@ interface RolloutData {
   /** El último evento de turno es `task_started`. */
   open: boolean;
   chars: Chars;
+  usage?: ContextWindowInfo["codexUsage"];
 }
 
 const headCache = new Map<string, RolloutHead>();
@@ -486,12 +527,14 @@ function addItem(chars: Chars, item: Json): void {
         }
       }
     }
-  } else if (type === "function_call") {
+  } else if (type === "function_call" || type === "tool_search_call") {
     chars.toolUse += str(item.arguments).length;
   } else if (type === "custom_tool_call") {
     chars.toolUse += str(item.input).length;
   } else if (type.endsWith("_output")) {
-    chars.toolResult += textLength(item.output);
+    chars.toolResult += textLength(item.output ?? item.content);
+  } else if (type === "reasoning") {
+    chars.assistant += textLength(item.summary) + textLength(item.content);
   }
 }
 
@@ -537,13 +580,26 @@ function parseRollout(text: string): RolloutData {
         // `info: null` sólo refresca los rate limits: no borra la última medición.
         if (info) {
           // Tras compactar, `used` no cambia hasta el siguiente `token_count` con uso.
-          data.used = num(obj(info.last_token_usage)?.total_tokens);
+          const last = obj(info.last_token_usage);
+          const input = num(last?.input_tokens);
+          const output = num(last?.output_tokens);
+          const used = num(last?.total_tokens) || input + output;
+          if (used <= 0) continue;
+          data.used = used;
+          data.usage = {
+            input,
+            cached: num(last?.cached_input_tokens),
+            output,
+            reasoning: num(last?.reasoning_output_tokens),
+          };
+          // El texto posterior a la medición pertenece a la próxima petición.
+          data.chars = { ...chars, system: chars.system + (base ?? 0) };
           data.limit = num(info.model_context_window) || data.limit;
         }
       }
     }
   }
-  chars.system += base ?? 0;
+  if (!data.used) chars.system += base ?? 0;
   return data;
 }
 
@@ -666,7 +722,7 @@ export function codexContext(projectRoot: string | undefined): ContextWindowInfo
   if (contextCache?.key === key) {
     return contextCache.info;
   }
-  const { used, limit, model, chars } = rolloutData(current);
+  const { used, limit, model, chars, usage } = rolloutData(current);
   const info: ContextWindowInfo = {
     ok: true,
     sessionId: current.head.id || undefined,
@@ -676,6 +732,7 @@ export function codexContext(projectRoot: string | undefined): ContextWindowInfo
     used,
     limit,
     slices: contextSlices(chars, used),
+    codexUsage: usage,
     scannedAt,
   };
   contextCache = { key, info };
@@ -790,7 +847,9 @@ export function codexAgentFile(
   if (scope === "project" && !projectRoot) {
     throw new Error("No hay un proyecto abierto.");
   }
-  const base = scope === "project" ? path.join(projectRoot!, ".codex") : codexHome();
+  const base = scope === "project"
+    ? projectCodexDirs(projectRoot).find((dir) => existsSync(dir)) ?? path.join(projectRoot!, ".codex")
+    : codexHome();
   return path.join(base, "agents", `${name}.toml`);
 }
 

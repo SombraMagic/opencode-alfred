@@ -17,6 +17,7 @@ import { createInterface } from "node:readline";
 import { Duplex } from "node:stream";
 import WebSocket from "ws";
 import { isSamePath } from "../agents/paths";
+import { desktopCodex } from "../agents/executable";
 import type { ExplorerCatalogItem } from "../panels/explorerPanel";
 import type { SessionGroup, SessionItem } from "../panels/sessionsPanel";
 
@@ -45,11 +46,11 @@ function redact(message: string): string {
 
 /** Abre una conexión, la inicializa, ejecuta `work` y cierra siempre el proceso. */
 async function withCodex<T>(daemon: boolean, work: (call: Call) => Promise<T>): Promise<T> {
-  const child = spawn(daemon ? DAEMON_PROXY : OWN_SERVER, {
-    shell: true,
-    windowsHide: true,
-    cwd: os.homedir(),
-  });
+  const executable = desktopCodex();
+  const options = { windowsHide: true, cwd: os.homedir() };
+  const child = executable
+    ? spawn(executable, daemon ? ["app-server", "proxy"] : ["app-server"], options)
+    : spawn(daemon ? DAEMON_PROXY : OWN_SERVER, { ...options, shell: true });
   const pending = new Map<number, Pending>();
   let dead: Error | undefined;
   let lastId = 0;
@@ -367,6 +368,47 @@ interface Skill {
   path: string;
   scope: string;
   enabled: boolean;
+}
+
+/** Codex también aporta servidores desde plugins y otras capas de configuración.
+ * Solo se conserva el nombre y el estado. Los transportes pueden contener secretos. */
+export async function codexMcp(projectRoot?: string): Promise<ExplorerCatalogItem[]> {
+  const executable = desktopCodex();
+  const cli = new Promise<Array<{ name: string; enabled: boolean }>>((resolve, reject) => {
+    execFile(
+      executable ?? "codex mcp list --json",
+      executable ? ["mcp", "list", "--json"] : [],
+      { cwd: os.homedir(), shell: !executable, windowsHide: true, timeout: REQUEST_TIMEOUT_MS },
+      (error, stdout) => {
+        if (error) return reject(error);
+        try {
+          resolve(JSON.parse(stdout));
+        } catch (err) {
+          reject(err);
+        }
+      }
+    );
+  });
+  const [servers, config] = await Promise.all([
+    cli.catch(() => []),
+    codexCall<{
+      layers?: Array<{ name: { type: string }; config: { mcp_servers?: Record<string, { enabled?: boolean }> } }>;
+    }>("config/read", { cwd: projectRoot ?? os.homedir(), includeLayers: true }).catch(() => undefined),
+  ]);
+  const items = new Map<string, ExplorerCatalogItem>();
+  for (const { name, enabled } of servers) {
+    if (typeof name !== "string" || typeof enabled !== "boolean") continue;
+    items.set(name, { name, enabled, scope: "global", toggleable: false, detail: "Codex" });
+  }
+  for (const layer of config?.layers ?? []) {
+    if (layer.name.type !== "project") continue;
+    for (const [name, server] of Object.entries(layer.config.mcp_servers ?? {})) {
+      items.set(name, {
+        name, enabled: server.enabled !== false, scope: "project", toggleable: false, detail: "Codex",
+      });
+    }
+  }
+  return [...items.values()];
 }
 
 /** Skills del usuario y del proyecto (las de sistema no se listan). */

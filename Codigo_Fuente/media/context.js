@@ -43,7 +43,7 @@
     claude: KEY_HELP,
     codex: {
       ...KEY_HELP,
-      "core/system": "Sistema: prompt y herramientas internas del CLI y esquemas MCP (no se cuentan aparte)",
+      "core/system": "Sistema y tokens sin atribuir, incluidos los esquemas de herramientas",
       "core/memory": "Archivos de memoria: AGENTS.md (global y del proyecto), estimado chars/4",
       assistant: "Asistente: las respuestas de Codex, sin las llamadas a herramientas",
       tool_use: "Llamadas a herramientas: lo que Codex envía al invocar herramientas",
@@ -112,6 +112,9 @@
     const $ = (id) => document.getElementById(id);
     const el = {
       title: $("ctx-title"),
+      codex: $("ctx-codex"),
+      model: $("ctx-model"),
+      tokens: $("ctx-tokens"),
       meta: $("ctx-meta"),
       banner: $("ctx-banner"),
       usage: $("ctx-usage"),
@@ -182,7 +185,8 @@
           num.appendChild(mark);
         }
         const pct = denom > 0 ? Math.round((g.tokens / denom) * 100) : 0;
-        num.appendChild(document.createTextNode(fmtTokens(g.tokens) + " · " + pct + " %"));
+        const fraction = g.tokens > 0 && denom > 0 && pct === 0 ? "<1" : pct;
+        num.appendChild(document.createTextNode(fmtTokens(g.tokens) + " · " + fraction + " %"));
 
         li.append(sw, name, num);
         frag.appendChild(li);
@@ -248,6 +252,27 @@
       el.usage.hidden = false;
 
       renderMeta(used, limit, !!info.estimated);
+      el.codex.hidden = info.agent !== "codex";
+      if (!el.codex.hidden) {
+        el.model.textContent = ["Codex", info.model].filter(Boolean).join(" · ");
+        el.model.title = el.model.textContent;
+        const usage = info.codexUsage;
+        const figures = usage ? [
+          ["Entrada", usage.input],
+          ["En caché", usage.cached],
+          ["Salida", usage.output],
+          ["Razonamiento", usage.reasoning],
+        ] : [];
+        el.tokens.replaceChildren(...figures.map(([name, value]) => {
+          const slot = document.createElement("span");
+          const number = document.createElement("strong");
+          number.textContent = fmtTokens(value);
+          slot.title = Number(value).toLocaleString("es-ES") + " tokens";
+          slot.append(name, number);
+          return slot;
+        }));
+        el.tokens.title = "Última petición. La entrada incluye la caché y la salida incluye el razonamiento.";
+      }
 
       const groups = buildGroups(info);
       renderGrid(groups, denom);

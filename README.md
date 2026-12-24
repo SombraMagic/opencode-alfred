@@ -44,6 +44,10 @@ Bienvenidos a Alfred.
   desactivar. Y una vista **Control** con el grupo de sesión (`‹ [terminal] ›`) y dos filas de
   botones de icono: los conectores, `ASIGNAR AGENTES`, `OLLAMA` (Mente local), el generador de
   imágenes y el chatbot, más pizarra, dictado, voz, estadísticas de prompt y bases de datos.
+- **Explorador FTP.** Sube y baja archivos y carpetas por FTP, FTPS y SFTP desde Control.
+  Los agentes pueden usar las conexiones guardadas con las herramientas `ftp_*` de Alfred.
+- **Codex.** Asigna modelos, retoma sesiones y consulta los tokens de la última petición,
+  la cuota disponible y el tiempo hasta su renovación.
 - **Contexto bajo control.** Cuánto has gastado de la ventana del modelo, qué parte es
   prompt fijo, y un botón para compactar antes de que reviente.
 - **Estadísticas de verdad.** Tokens, coste, tiempo y sesiones por agente, leídos en

@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
 /** Comando listo para `execFile`: el fichero y los argumentos que van delante. */
@@ -8,6 +9,20 @@ export interface ExecTarget {
 }
 
 const EXTENSIONS = [".exe", ".com", ".cmd", ".bat", ".ps1"];
+
+/** Codex Desktop actualiza el enlace current sin añadir su CLI al PATH. */
+export function desktopCodex(): string | undefined {
+  if (process.platform !== "win32" || pathCandidates("codex").length) return;
+  const home = process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
+  if (!isAbsolute(home)) return;
+  const file = join(home, "packages", "app-server-daemon", "current", "bin", "codex.exe");
+  try {
+    if (statSync(file).isFile()) return file;
+  } catch {
+    // Ausente o inaccesible: la detección del resto de agentes sigue.
+    return undefined;
+  }
+}
 
 /**
  * Resuelve un comando del PATH sin pasar por el shell.

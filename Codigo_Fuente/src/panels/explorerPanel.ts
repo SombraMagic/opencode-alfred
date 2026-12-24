@@ -62,7 +62,7 @@ export type ExplorerAction =
   | { type: "editAgent"; name: string; scope: ExplorerScope | "builtin" }
   | { type: "activateAgent"; name: string }
   | { type: "toggleMcp"; name: string; scope: ExplorerScope }
-  | { type: "toggleSkill"; name: string; scope: ExplorerScope }
+  | { type: "toggleSkill"; name: string; scope: ExplorerScope; filePath?: string }
   | { type: "togglePlugin"; name: string; scope: ExplorerScope }
   | { type: "addPlugin" }
   | { type: "setAutoAccept"; on: boolean }

@@ -29,7 +29,7 @@ import {
   setSkillEnabled,
 } from "./agents/catalog";
 import { globalOpencodeDir, isSamePath, projectRoot } from "./agents/paths";
-import { resolveCommand } from "./agents/executable";
+import { desktopCodex, resolveCommand } from "./agents/executable";
 import { validateAgentName } from "./agents/validate";
 import { EditorPanel } from "./panels/editorPanel";
 import {
@@ -185,6 +185,7 @@ import {
   codexQueuePrompt,
   codexSessionGroups,
   codexSkills,
+  codexMcp,
   setCodexSkill,
 } from "./providers/codexServer";
 import { abrirTerminalExterna } from "./terminal/external";
@@ -464,9 +465,10 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
     const location = { viewColumn };
-    const terminal = vscode.window.createTerminal(
-      cwd ? { name, cwd, location } : { name, location }
-    );
+    const terminal = vscode.window.createTerminal({
+      name, cwd, location,
+      env: terminalEnv(command.split(" ")[0]),
+    });
     terminal.show();
     terminal.sendText(command);
     sessionTerminals.set(key, terminal);
@@ -502,7 +504,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // shortcut: la detección es al activar; instalar un CLI después exige recargar la ventana.
   async function detectAgents(): Promise<void> {
     for (const id of SESSION_AGENTS) {
-      if (await commandExists(id)) {
+      if ((id === "codex" && desktopCodex()) || await commandExists(id)) {
         availableAgents.push(id);
       }
     }
@@ -818,6 +820,7 @@ export function activate(context: vscode.ExtensionContext): void {
   async function refreshLimits(force = false): Promise<void> {
     const agent = sessionAgent;
     await anthropicKeyReady;
+    if (agent !== sessionAgent) return;
     const providers = await collectLimits(limitsViewIds(), {
       goPlan: goPlanSetting(),
       force,
@@ -1013,9 +1016,9 @@ export function activate(context: vscode.ExtensionContext): void {
   let claudeCatalog: Record<string, RegistryModel> | undefined;
   // Lo mismo con los modelos de Codex (`model/list`).
   let codexCatalog: CodexModel[] = [];
-  // Skills de Codex: llegan de su app-server, así que se piden en `refreshCatalog` y se guardan.
-  let codexSkillsCache: { root: string | undefined; items: ExplorerCatalogItem[] } | undefined;
-  let codexSkillsSeq = 0;
+  // El catálogo de Codex se consulta al refrescar, fuera del sondeo de actividad.
+  let codexCatalogCache: { root: string | undefined; skills: ExplorerCatalogItem[]; mcp: ExplorerCatalogItem[] } | undefined;
+  let codexCatalogSeq = 0;
   // Vista del panel de conectores: selección y buscador sobreviven al cierre.
   let connectorsSearch: string = context.globalState.get<string>(CONNECTORS_SEARCH, "");
   let connectorsSelected: string = context.globalState.get<string>(CONNECTORS_SELECTED, "");
@@ -1481,8 +1484,13 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   /** Skills guardadas, solo si son del proyecto abierto. */
-  function codexSkillsNow(): ExplorerCatalogItem[] {
-    return codexSkillsCache && codexSkillsCache.root === projectRoot() ? codexSkillsCache.items : [];
+  function codexCatalogNow() {
+    return codexCatalogCache?.root === projectRoot() ? codexCatalogCache : undefined;
+  }
+
+  function currentCodexExplorer(): CodexExplorer {
+    const catalog = codexCatalogNow();
+    return codexExplorer(projectRoot(), catalog?.skills, catalog?.mcp);
   }
 
   /** `claudeData`/`codexData` ya calculadas (las de `refreshStats`): evitan volver a leer el disco. */
@@ -1505,7 +1513,7 @@ export function activate(context: vscode.ExtensionContext): void {
       };
     }
     if (sessionAgent === "codex") {
-      const codex = codexData ?? codexExplorer(projectRoot(), codexSkillsNow());
+      const codex = codexData ?? currentCodexExplorer();
       return {
         hasProject: !!projectRoot(),
         agents: codex.agents,
@@ -3040,18 +3048,22 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   /** Sin `await` desde `refreshCatalog`: pregunta a Codex y no debe retrasar el resto. */
-  async function refreshCodexSkills(): Promise<void> {
+  async function refreshCodexCatalog(): Promise<void> {
     if (sessionAgent !== "codex") {
       return;
     }
     const root = projectRoot();
-    const seq = ++codexSkillsSeq;
+    const seq = ++codexCatalogSeq;
     try {
-      const items = await codexSkills(root);
-      if (seq !== codexSkillsSeq || sessionAgent !== "codex" || projectRoot() !== root) {
+      const previous = codexCatalogNow();
+      const [skills, mcp] = await Promise.all([
+        codexSkills(root).catch(() => previous?.skills ?? []),
+        codexMcp(root).catch(() => previous?.mcp ?? []),
+      ]);
+      if (seq !== codexCatalogSeq || sessionAgent !== "codex" || projectRoot() !== root) {
         return;
       }
-      codexSkillsCache = { root, items };
+      codexCatalogCache = { root, skills, mcp };
       updateExplorer(buildExplorerData());
     } catch {
       // Sin respuesta se conserva lo anterior.
@@ -3059,7 +3071,7 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   async function refreshCatalog(): Promise<void> {
-    void refreshCodexSkills();
+    void refreshCodexCatalog();
     const [mcp, skills, plugins, accept, liveMcp] = await Promise.all([
       loadMcpServers(),
       loadSkills(),
@@ -3143,7 +3155,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const claudeData =
         sessionAgent === "claude" ? claudeExplorer(projectRoot()) : undefined;
       const codexData =
-        sessionAgent === "codex" ? codexExplorer(projectRoot(), codexSkillsNow()) : undefined;
+        sessionAgent === "codex" ? currentCodexExplorer() : undefined;
       updateExplorer(buildExplorerData(claudeData, codexData));
       // Este sondeo es lo que ve los cambios en disco: el tablero, solo si cambió.
       AssignPanel.current?.updateIfChanged(assignData());
@@ -3162,9 +3174,12 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
     const raw = await statsService.collect();
+    if (sessionAgent !== "opencode") return;
     lastRaw = raw;
     const disp = toDisplay(raw);
     const info = await contextService.collect();
+    // Una lectura de opencode en vuelo puede terminar después de cambiar de proveedor.
+    if (sessionAgent !== "opencode") return;
     contextView.update(info);
     // El panel de voz sigue a los agentes en vuelo aunque el snapshot no haya cambiado:
     // el `key` solo corta el resto de la actualización.
@@ -3971,8 +3986,8 @@ export function activate(context: vscode.ExtensionContext): void {
       }
 
       case "toggleSkill": {
-        const skill = codexSkillsNow().find(
-          (i) => i.name === action.name && i.scope === action.scope
+        const skill = codexCatalogNow()?.skills.find(
+          (i) => i.name === action.name && i.scope === action.scope && i.filePath === action.filePath
         );
         if (!skill?.filePath) {
           void vscode.window.showWarningMessage("No encuentro esa skill de Codex.");
@@ -3985,7 +4000,7 @@ export function activate(context: vscode.ExtensionContext): void {
             `No se pudo actualizar: ${err instanceof Error ? err.message : String(err)}`
           );
         }
-        await refreshCodexSkills();
+        await refreshCodexCatalog();
         return true;
       }
 
@@ -4060,6 +4075,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!externa) {
           const terminal = vscode.window.createTerminal({
             name: sessionAgent,
+            env: terminalEnv(sessionAgent),
             cwd: projectRoot() || undefined,
             location: { viewColumn: vscode.ViewColumn.Active },
           });
@@ -4616,6 +4632,12 @@ async function applySessionModel(sessionId: string, model: string): Promise<bool
   } catch {
     return false;
   }
+}
+
+/** Solo la terminal de Codex necesita el directorio del CLI de escritorio. */
+function terminalEnv(agent: string): vscode.TerminalOptions["env"] {
+  const file = agent === "codex" ? desktopCodex() : undefined;
+  if (file) return { PATH: path.dirname(file) + path.delimiter + (process.env.PATH ?? "") };
 }
 
 /** ¿Existe el ejecutable en el PATH del host? `where` en Windows, `which` en el resto. */

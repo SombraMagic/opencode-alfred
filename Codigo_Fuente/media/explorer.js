@@ -246,7 +246,12 @@
         item.name +
         (item.detail ? " — " + item.detail : "");
       sw.addEventListener("click", () =>
-        act({ type: toggleType, name: item.name, scope: item.scope })
+        act({
+          type: toggleType,
+          name: item.name,
+          scope: item.scope,
+          filePath: toggleType === "toggleSkill" ? item.filePath : undefined,
+        })
       );
     }
     const track = node("span", "switch-track");
@@ -257,6 +262,10 @@
     const main = node("span", "entry-main");
     const entryName = node("span", "entry-name", item.name);
     entryName.title = item.name + (item.detail ? " — " + item.detail : "");
+    if (toggleType === "toggleSkill" && item.filePath) {
+      entryName.title += "\n" + item.filePath;
+      if (!locked) sw.title += "\n" + item.filePath;
+    }
     main.appendChild(entryName);
     row.appendChild(main);
 

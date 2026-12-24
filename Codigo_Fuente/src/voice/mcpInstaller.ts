@@ -18,7 +18,7 @@ import {
   setMcpEnabled as setOpencodeMcpEnabled,
   type McpServer,
 } from "../agents/catalog";
-import { resolveCommand } from "../agents/executable";
+import { desktopCodex, resolveCommand } from "../agents/executable";
 import { codexConfigFile, setCodexItem } from "../providers/codex";
 import { codexCall } from "../providers/codexServer";
 import { findTable, getValue } from "../providers/toml";
@@ -144,7 +144,7 @@ async function presentAgents(): Promise<McpAgentId[]> {
   if (claude) present.push("claude-code");
   if (existsSync(claudeDesktopPath())) present.push("claude-desktop");
   if (existsSync(join(homedir(), ".cursor"))) present.push("cursor");
-  if (codex) present.push("codex");
+  if (codex || desktopCodex()) present.push("codex");
   return present;
 }
 

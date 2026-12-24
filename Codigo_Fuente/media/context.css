@@ -63,6 +63,34 @@
   color: var(--text-soft);
 }
 
+#ctx .ctx-model {
+  color: var(--text-soft);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+  margin-bottom: 4px;
+}
+
+#ctx .ctx-tokens {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px 10px;
+  margin-bottom: 6px;
+  font-size: 10.5px;
+  color: var(--text-soft);
+}
+
+#ctx .ctx-tokens span {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 5px;
+}
+
+#ctx .ctx-tokens strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
 /* ── Cuadrícula: 20 × 5 = 100 celdas (TOTAL en context.js) ── */
 #ctx .cells {
   display: grid;

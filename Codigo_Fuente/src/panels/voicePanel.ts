@@ -350,6 +350,10 @@ ${themeLinks(this.context.extensionUri, webview, ["panel.css", "context.css", "l
         </div>
         <div id="ctx-banner" class="banner" hidden></div>
         <div id="ctx-usage" hidden>
+          <div id="ctx-codex" hidden>
+            <div class="ctx-model" id="ctx-model"></div>
+            <div class="ctx-tokens" id="ctx-tokens"></div>
+          </div>
           <div id="ctx-cells" class="cells" role="img" aria-label="Ocupación de la ventana de contexto"></div>
           <details id="ctx-leg" class="ctx-fold" open>
             <summary>

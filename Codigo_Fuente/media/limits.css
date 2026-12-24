@@ -284,6 +284,24 @@
   box-shadow: 0 0 6px color-mix(in srgb, var(--magenta) 60%, transparent);
 }
 
+#lim .codex-win {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 8px;
+}
+
+#lim .codex-win .bar {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+#lim .codex-reset {
+  grid-column: 1 / -1;
+  font-size: 10px;
+  color: var(--text-soft);
+}
+
 /* Al tope: el tiempo de reanudación ocupa el sitio de la barra, en rojo. */
 #lim .win-reset {
   flex: 1 1 auto;

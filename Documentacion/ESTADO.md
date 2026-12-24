@@ -1,8 +1,12 @@
 # Estado del proyecto
 
-Última revisión: 21 de diciembre de 2026 · versión **0.10.0**
+Última revisión: 24 de diciembre de 2026 · versión **0.10.1**
 
-La **0.10.0** (2026-12-21) es la actual, pendiente de etiquetar: motor de dictado Parakeet (local), tarjeta Anthropic
+La **0.10.1** (2026-12-24) incorpora el Explorador FTP, las herramientas `ftp_*` y mejoras en
+Codex para agentes, MCP, sesiones, modelos, contexto y límites. El instalable está en
+`Instalable/opencode-alfred-0.10.1.vsix`.
+
+La **0.10.0** (2026-12-21) trajo el motor de dictado Parakeet (local), tarjeta Anthropic
 en Límites, estilos «Sangre y acero» y «Noche»; detalle en el [CHANGELOG](CHANGELOG.md). Sin probar Parakeet en
 una instalación limpia de otro equipo.
 La **0.9.14** (2026-11-21) queda como histórica. Trae el servicio de traducción local con
@@ -47,6 +51,14 @@ soporte todavía no funciona del todo bien y puede cambiar sin aviso.
 
 ## Qué está hecho
 
+- El Explorador FTP admite FTP, FTPS y SFTP. Las conexiones se gestionan desde Control y
+  se pueden usar desde el MCP de Alfred. Consulta la [guía de FTP](MCP_FTP.md).
+- Codex descubre agentes y MCP en las carpetas `.codex` hasta la raíz del repositorio.
+  El panel de contexto muestra el uso de la última petición y los límites indican la cuota libre.
+- En Windows, Alfred detecta Codex Desktop aunque el CLI no esté en el PATH. Usa el
+  ejecutable de `packages/app-server-daemon/current/bin` bajo `CODEX_HOME` (por defecto
+  `~/.codex`) para las sesiones, el app-server y la instalación de `mcp_alfred`.
+  Si hay un CLI en el PATH, tiene prioridad.
 - **Explorador** de agentes, MCP, skills y plugins para opencode, Claude Code y Codex, con
   selector de proveedor activo, y **vista Control** con el lanzador de sesión, los conectores
   y Mente local (hoy también con los módulos de imágenes y chatbot encendidos).

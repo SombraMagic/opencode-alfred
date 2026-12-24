@@ -6,6 +6,14 @@ Una entrada por versión publicada. El `.vsix` de cada versión está en
 Las versiones 0.8.3 a 0.8.7 y 0.8.9 a 0.8.11 solo subieron el número para reinstalar el `.vsix`
 con VS Code abierto: no son releases y lo que trajeron está reunido en la 0.8.8 y la 0.8.12.
 
+## [0.10.1] - 2026-12-24
+
+- **Explorador FTP**. Conecta por FTP, FTPS y SFTP desde Control. Puedes subir y bajar archivos y carpetas, crear directorios, renombrar y borrar. Para SFTP, acepta la huella del servidor en el panel antes de usar la conexión.
+- **MCP de Alfred 1.8.0**. Las siete herramientas `ftp_*` usan las conexiones guardadas en el panel sin exponer las contraseñas a los agentes.
+- **Codex**. Alfred detecta Codex Desktop en Windows y encuentra agentes y servidores MCP al abrir una subcarpeta del repositorio. El tablero permite asignar modelos y la pestaña Sesiones permite retomar conversaciones. El dictado y la compactación usan el servidor de Codex.
+- **Contexto de Codex**. El panel muestra el modelo, la entrada, la caché, la salida y el razonamiento de la última petición. La leyenda estima el reparto por categoría. Al cambiar de proveedor, una lectura anterior de opencode ya no sobrescribe la medición.
+- **Límites de Codex**. Cada cuota muestra el porcentaje libre y el tiempo hasta la renovación. La barra indica el consumo.
+
 ## [0.10.0] - 2026-12-21
 
 - **Dictado con Parakeet (local)**: nuevo motor `voz.dictado.engine = "parakeet"` (el defecto sigue siendo

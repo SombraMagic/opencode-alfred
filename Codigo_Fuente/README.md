@@ -21,8 +21,8 @@ nunca. El detalle está en la tabla del
 ### ALFRED — Explorador (barra de actividad)
 
 - **Mando**: `GLOBAL` / `PROYECTO`, `ASIGNAR AGENTES` y, debajo, el interruptor
-  `ACEPTAR TODOS LOS PERMISOS`. `ASIGNAR AGENTES` es de opencode: con Claude Code o Codex
-  queda apagado.
+  `ACEPTAR TODOS LOS PERMISOS`. Con Codex, `ASIGNAR AGENTES` permite elegir el modelo de
+  la sesión principal y de cada subagente con TOML propio.
 - **Explorador**: agentes de proyecto y globales, con su modelo, animación de vuelo cuando
   trabajan y tokens (sesión y total). `VER` abre su formulario.
 - **MCP, skills y plugins**: los de cada proveedor, con interruptor para activar y
@@ -47,6 +47,12 @@ bocadillo del chatbot (se enciende cuando responde el servidor de Ollama). La se
 abre pizarra, dictado, TO_DO, voz, estadísticas de prompt, el explorador del proyecto y las bases de
 datos (MariaDB). Al estrechar la
 barra las filas saltan a más líneas y los botones se estiran.
+
+### Explorador FTP
+
+Desde Control puedes guardar conexiones FTP, FTPS y SFTP y transferir archivos y carpetas.
+Para SFTP, confirma la huella del servidor en el panel. Las herramientas `ftp_*` del MCP de
+Alfred usan esas conexiones sin entregar las contraseñas a los agentes.
 
 ### Explorador del proyecto
 
@@ -322,7 +328,7 @@ El selector del mando decide qué config lee y escribe la extensión:
 | --- | --- | --- | --- | --- |
 | opencode | `~/.config/opencode/agent` y `.opencode/agent` | `opencode.json(c)` | sí (conmutables) | sí |
 | Claude Code | `~/.claude/agents` y `.claude/agents` | `.mcp.json`, usuario y locales | solo lectura | `enabledPlugins` |
-| Codex | `config.toml` | `[mcp_servers.*]` | solo lectura | `[plugins.*]` |
+| Codex | `config.toml` | `[mcp_servers.*]` | API de Codex | `[plugins.*]` |
 
 ## Dónde escribe
 

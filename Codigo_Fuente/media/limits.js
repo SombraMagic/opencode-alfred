@@ -183,7 +183,7 @@
     return n;
   }
 
-  function filaVentana(w) {
+  function filaVentana(w, codex) {
     const usado = Number(w.used) || 0;
     const tope = Number(w.limit) || 0;
     const unidad =
@@ -208,7 +208,7 @@
 
     const pct = porcentaje(usado, tope);
 
-    if (usado >= tope) {
+    if (usado >= tope && !codex) {
       // Al tope la barra no dice nada: su sitio lo ocupa cuándo vuelve a haber cuota.
       fila.appendChild(
         nodo("span", "win-reset", reponeTexto(w.resetsAt, Date.now()) || "al límite")
@@ -216,7 +216,7 @@
     } else {
       const barra = nodo("div", "bar");
       barra.setAttribute("role", "progressbar");
-      barra.setAttribute("aria-label", etiqueta);
+      barra.setAttribute("aria-label", codex ? etiqueta + " · consumido" : etiqueta);
       barra.setAttribute("aria-valuemin", "0");
       barra.setAttribute("aria-valuemax", "100");
       barra.setAttribute("aria-valuenow", String(Math.round(pct)));
@@ -231,7 +231,20 @@
     if (unidad === "solicitudes") {
       fila.appendChild(nodo("span", "win-num", fmtPar(usado, tope, unidad, moneda)));
     }
-    fila.appendChild(nodo("span", "win-pct", Math.round(pct) + " %"));
+    if (codex) {
+      fila.classList.add("codex-win");
+      const remaining = Math.max(0, 100 - pct);
+      fila.appendChild(nodo("span", "win-pct", remaining.toLocaleString("es-ES", { maximumFractionDigits: 1 }) + " % libre"));
+      const reset = nodo("span", "codex-reset");
+      const at = msDe(w.resetsAt);
+      reset.dataset.reset = String(at);
+      reset.textContent = reponeTexto(at, Date.now());
+      if (at) reset.title = new Date(at).toLocaleString("es-ES");
+      fila.appendChild(reset);
+      fila.title = pct.toLocaleString("es-ES", { maximumFractionDigits: 1 }) + " % consumido";
+    } else {
+      fila.appendChild(nodo("span", "win-pct", Math.round(pct) + " %"));
+    }
 
     return fila;
   }
@@ -320,7 +333,7 @@
       if (ventanas.length === 0) {
         cuerpo.appendChild(nodo("p", "win-empty", "Sin datos de consumo."));
       } else {
-        for (const w of ventanas) cuerpo.appendChild(filaVentana(w || {}));
+        for (const w of ventanas) cuerpo.appendChild(filaVentana(w || {}, p.id === "codex"));
       }
     }
     card.append(cabecera, cuerpo);
@@ -391,7 +404,12 @@
   });
 
   // «hace X min» envejece solo, sin esperar al siguiente sondeo.
-  setInterval(pintaSello, 30000);
+  setInterval(() => {
+    pintaSello();
+    for (const reset of el.list.querySelectorAll(".codex-reset")) {
+      reset.textContent = reponeTexto(Number(reset.dataset.reset), Date.now());
+    }
+  }, 30000);
 
   }
 

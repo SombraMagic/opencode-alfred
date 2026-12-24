@@ -30,6 +30,13 @@ export interface ContextWindowInfo {
   /** El total es estimado: aún no hay petición medida tras la compactación. */
   estimated?: boolean;
   slices: ContextSlice[];
+  /** Última petición de Codex. Caché y razonamiento son subconjuntos de entrada y salida. */
+  codexUsage?: {
+    input: number;
+    cached: number;
+    output: number;
+    reasoning: number;
+  };
   scannedAt: number;
 }
 

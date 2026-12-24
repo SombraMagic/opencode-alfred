@@ -812,10 +812,10 @@ async function claudeLimits(at: number): Promise<ProviderLimits> {
 /** Rótulo de una ventana por su duración, con los mismos que Claude. */
 function codexWindowLabel(mins: number | undefined): string {
   if (mins === 300) {
-    return CLAUDE_LABELS.session;
+    return "5 h";
   }
   if (mins === 10080) {
-    return CLAUDE_LABELS.weekly_all;
+    return "Semanal";
   }
   if (mins === undefined || mins <= 0) {
     return "Límite";
@@ -828,9 +828,10 @@ export function parseCodexRateLimits(body: unknown, updatedAt: number): Provider
   type Window = { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown } | null;
   type Bucket = { limitName?: unknown; planType?: unknown; primary?: Window; secondary?: Window } | null;
   const obj = (body ?? {}) as { rateLimits?: Bucket; rateLimitsByLimitId?: Record<string, Bucket> | null };
-  let buckets = Object.entries(obj.rateLimitsByLimitId ?? {});
-  if (buckets.length === 0) {
-    buckets = [["codex", obj.rateLimits ?? null]];
+  const buckets = Object.entries(obj.rateLimitsByLimitId ?? {});
+  if (obj.rateLimits && !obj.rateLimitsByLimitId?.codex) {
+    const id = (obj.rateLimits as { limitId?: string }).limitId || "codex";
+    if (!obj.rateLimitsByLimitId?.[id]) buckets.unshift([id, obj.rateLimits]);
   }
   const windows: LimitWindow[] = [];
   let plan: string | undefined;
