@@ -50,10 +50,10 @@ export interface AssignProfile {
 }
 
 export interface AssignData {
-  /** Agente de sesión del tablero: con "claude" no hay favoritos, configuraciones ni vista guardada. */
-  kind: "opencode" | "claude";
+  /** Agente de sesión del tablero: con "claude" o "codex" no hay favoritos, configuraciones ni vista guardada. */
+  kind: "opencode" | "claude" | "codex";
   agents: AssignAgent[];
-  /** Catálogo vivo de opencode; con Claude, alias, catálogo de Anthropic y modelos en uso. */
+  /** Catálogo vivo de opencode; con Claude, alias, catálogo de Anthropic y modelos en uso; con Codex, los suyos. */
   models: ModelEntry[];
   /** Grupos de favoritos (pestañas): siempre queda al menos uno. */
   favoriteGroups: FavoriteGroup[];

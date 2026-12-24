@@ -35,6 +35,7 @@ import { EditorPanel } from "./panels/editorPanel";
 import {
   ExplorerAction,
   ExplorerAgent,
+  ExplorerCatalogItem,
   ExplorerData,
   ExplorerPanel,
 } from "./panels/explorerPanel";
@@ -138,7 +139,7 @@ import {
   saveBaselines,
 } from "./stats/baseline";
 import * as path from "path";
-import { injectPrompt } from "./dictado/consola";
+import { injectPrompt, sanearPrompt } from "./dictado/consola";
 import { execFile } from "node:child_process";
 import { existsSync } from "fs";
 import * as fs from "fs/promises";
@@ -164,14 +165,28 @@ import {
   claudeSessionGroups,
 } from "./providers/claude";
 import {
-  codexConfigFile,
+  type CodexExplorer,
   codexContext,
   codexExplorer,
   codexInstructionsFile,
+  codexMainModel,
+  codexSubagents,
+  createCodexAgent,
+  setCodexAgentModel,
   setCodexAutoAccept,
   setCodexItem,
+  setCodexMainModel,
 } from "./providers/codex";
-import { findTable, setValue } from "./providers/toml";
+import {
+  type CodexModel,
+  codexCompact,
+  codexLiveThreads,
+  codexModels,
+  codexQueuePrompt,
+  codexSessionGroups,
+  codexSkills,
+  setCodexSkill,
+} from "./providers/codexServer";
 import { abrirTerminalExterna } from "./terminal/external";
 
 let voicePanel: VozPanel | undefined;
@@ -323,19 +338,22 @@ export function activate(context: vscode.ExtensionContext): void {
   /** Agente al que pertenece una terminal: por el mapa (incluida la `__new__` de opencode) o por nombre. */
   function agentOfTerminal(terminal: vscode.Terminal): SessionAgent | undefined {
     for (const [key, known] of sessionTerminals) {
-      if (known === terminal) {
+      // Las retomadas (`ses:<id>`) no llevan el agente en la clave: lo dice su nombre.
+      if (known === terminal && !key.startsWith("ses:")) {
         return key === "__new__" ? "opencode" : (key as SessionAgent);
       }
     }
     const name = terminal.name.toLowerCase();
-    if (name === "opencode") {
+    // `<agente> · <título>` es como se llaman las retomadas desde Sesiones.
+    const prefix = name.split(" · ")[0];
+    if (prefix === "opencode") {
       return "opencode";
     }
-    if (name === "codex") {
+    if (prefix === "codex") {
       return "codex";
     }
     if (
-      name === "claude" ||
+      prefix === "claude" ||
       claudeLiveSessions(projectRoot()).some((s) => s.name?.toLowerCase() === name)
     ) {
       return "claude";
@@ -553,9 +571,9 @@ export function activate(context: vscode.ExtensionContext): void {
     );
   }
 
-  /** Ids de la vista: con Claude de agente de sesión, solo el plan de su cuenta. */
+  /** Ids de la vista: con Claude o Codex de agente de sesión, solo el plan de su cuenta. */
   function limitsViewIds(): string[] {
-    return sessionAgent === "claude" ? ["claude"] : limitsProviderIds();
+    return sessionAgent === "opencode" ? limitsProviderIds() : [sessionAgent];
   }
 
   function goPlanSetting(): "go" | "go-plus" {
@@ -990,9 +1008,14 @@ export function activate(context: vscode.ExtensionContext): void {
   let assignSearch: string = context.globalState.get<string>(ASSIGN_SEARCH, "");
   let assignProvidersOff: string[] = context.globalState.get<string[]>(ASSIGN_PROVIDERS_OFF, []);
   // Agente con el que se abrió el tablero: decide qué datos pinta y cuándo se cierra.
-  let assignKind: "opencode" | "claude" = "opencode";
+  let assignKind: SessionAgent = "opencode";
   // Modelos de Anthropic de models.dev: se leen al abrir el tablero de Claude, no en cada repintado.
   let claudeCatalog: Record<string, RegistryModel> | undefined;
+  // Lo mismo con los modelos de Codex (`model/list`).
+  let codexCatalog: CodexModel[] = [];
+  // Skills de Codex: llegan de su app-server, así que se piden en `refreshCatalog` y se guardan.
+  let codexSkillsCache: { root: string | undefined; items: ExplorerCatalogItem[] } | undefined;
+  let codexSkillsSeq = 0;
   // Vista del panel de conectores: selección y buscador sobreviven al cierre.
   let connectorsSearch: string = context.globalState.get<string>(CONNECTORS_SEARCH, "");
   let connectorsSelected: string = context.globalState.get<string>(CONNECTORS_SELECTED, "");
@@ -1009,7 +1032,7 @@ export function activate(context: vscode.ExtensionContext): void {
     if (sessionAgent !== "opencode") {
       ConnectorsPanel.close();
     }
-    // Otro agente de sesión cambia la lista de Límites (con Claude, solo su plan).
+    // Otro agente de sesión cambia la lista de Límites (con Claude o Codex, solo su plan).
     if (limitsViewOpen && sessionAgent !== limitsAgent) {
       armLimitsTimer();
       void refreshLimits();
@@ -1180,8 +1203,8 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   /**
-   * Proyectos conocidos para los desplegables del TO_DO: carpetas de opencode, de Claude y de
-   * VS Code (abiertas y recientes). Cada fuente falla por su cuenta y se omite sin ruido.
+   * Proyectos conocidos para los desplegables del TO_DO: carpetas de opencode, de Claude, de Codex
+   * y de VS Code (abiertas y recientes). Cada fuente falla por su cuenta y se omite sin ruido.
    */
   async function todoProyectosConocidos(): Promise<string[]> {
     const dirs: string[] = [];
@@ -1194,6 +1217,13 @@ export function activate(context: vscode.ExtensionContext): void {
       dirs.push(...claudeSessionGroups().groups.map((g) => g.dir));
     } catch {
       /* sin Claude */
+    }
+    if (availableAgents.includes("codex")) {
+      try {
+        dirs.push(...(await codexSessionGroups()).groups.map((g) => g.dir));
+      } catch {
+        /* sin Codex */
+      }
     }
     for (const f of vscode.workspace.workspaceFolders ?? []) {
       if (f.uri.scheme === "file") {
@@ -1238,21 +1268,64 @@ export function activate(context: vscode.ExtensionContext): void {
     openTerminal("ses:" + id, "claude · " + corto, directory, "claude --resume " + id, vscode.ViewColumn.One);
   }
 
+  /** Retoma una sesión de Codex en su carpeta; el id ya lo ha validado el panel. */
+  function openCodexSession(id: string, directory: string, title: string): void {
+    const corto = title.trim().slice(0, 40) || id;
+    openTerminal("ses:" + id, "codex · " + corto, directory, "codex resume " + id, vscode.ViewColumn.One);
+  }
+
   /**
    * Manda un prompt a la sesión viva de la TUI por el servidor, sin teclear en ninguna
    * terminal: es el camino cuando opencode corre fuera de VS Code. Devuelve el título de la
    * sesión o undefined si no hay a qué enviarlo.
    *
    * Con Claude no hay servidor: se escribe en la consola de su proceso por PID
-   * (`injectPrompt`, solo Windows) y se envía con un Enter.
+   * (`injectPrompt`, solo Windows) y se envía con un Enter. Con Codex va a la cola del hilo por
+   * su app-server (ver `sendPromptToCodex`).
    */
   async function sendPromptToLiveSession(text: string): Promise<string | undefined> {
     if (sessionAgent === "claude") return sendPromptToClaudeConsole(text);
-    if (sessionAgent !== "opencode") return undefined;
+    if (sessionAgent === "codex") return sendPromptToCodex(text);
     const session = await liveSession();
     if (!session) return undefined;
     await opencodeApi("POST", `/api/session/${encodeURIComponent(session.id)}/prompt`, { text });
     return session.title || session.id;
+  }
+
+  /**
+   * Encola el prompt en un hilo de Codex cargado en su demonio. No teclea nada, así que vale
+   * con el hilo ocupado o con un diálogo abierto: entra al acabar el turno.
+   * Siempre pregunta, aunque solo haya un hilo: el demonio lo mantiene cargado (`idle`) tras
+   * cerrar su terminal, y enviar sin preguntar puede ir a una sesión sin nadie delante.
+   * undefined = no se ha enviado y el llamador cae al portapapeles.
+   */
+  async function sendPromptToCodex(text: string): Promise<string | undefined> {
+    const root = projectRoot();
+    const limpio = sanearPrompt(text);
+    if (!root || !limpio.trim()) return undefined;
+    const live = await codexLiveThreads(root);
+    if (live.length === 0) return undefined;
+    const picked = await vscode.window.showQuickPick(
+      live.map((t) => ({
+        label: t.title,
+        description: `${t.id.slice(0, 8)} · ${
+          t.waiting ? "espera respuesta" : t.status === "active" ? "trabajando" : t.status === "idle" ? "libre" : "—"
+        }`,
+        thread: t,
+      })),
+      { title: "SESIÓN", placeHolder: "¿En qué sesión de Codex? Las cerradas hace poco siguen en la lista" }
+    );
+    if (!picked) return undefined;
+    const thread = picked.thread;
+    try {
+      await codexQueuePrompt(thread.id, limpio);
+    } catch (err) {
+      void vscode.window.showWarningMessage(
+        `Envío a Codex: ${err instanceof Error ? err.message : String(err)} El prompt queda en el portapapeles.`
+      );
+      return undefined;
+    }
+    return thread.title;
   }
 
   /**
@@ -1343,11 +1416,30 @@ export function activate(context: vscode.ExtensionContext): void {
 
   /** Compacta la conversación de la sesión medida en el panel: el equivalente a `/compact` del TUI. */
   async function compactSession(): Promise<void> {
+    if (sessionAgent === "codex") {
+      // Solo por la API y solo la sesión medida: la terminal `codex` podría tener otra (o un
+      // shell, si la TUI ya salió).
+      const measured = contextView.currentSessionId();
+      if (!measured || !(await codexLiveThreads(projectRoot())).some((t) => t.id === measured)) {
+        void vscode.window.showWarningMessage(
+          "La sesión medida no está abierta en Codex: no se compacta."
+        );
+        return;
+      }
+      try {
+        await codexCompact(measured);
+        void vscode.window.setStatusBarMessage("opencode: compactación pedida a Codex.", 4000);
+      } catch (err) {
+        void vscode.window.showWarningMessage(
+          `No se pudo compactar: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      return;
+    }
     if (sessionAgent !== "opencode") {
-      // En Claude y Codex `/compact` es un comando del TUI y no hay API local: se escribe en su terminal.
-      const label = sessionAgent === "claude" ? "Claude" : "Codex";
-      const terminal = sessionAgent === "claude" ? claudeTerminal() : runningTerminal(sessionAgent);
-      if (!terminal && sessionAgent === "claude" && process.platform === "win32") {
+      // En Claude `/compact` es un comando del TUI y no hay API local: se escribe en su terminal.
+      const terminal = claudeTerminal();
+      if (!terminal && process.platform === "win32") {
         // Claude fuera de VS Code: sin servidor, se escribe en la consola de su proceso. La
         // función avisa sola si falla, así que aquí no se duplica el aviso. Verificado con
         // Claude 2.1.310: el `/compact` de una línea, con su Enter, se ejecuta como comando
@@ -1362,12 +1454,12 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       if (!terminal) {
         void vscode.window.showWarningMessage(
-          `No hay ninguna terminal de ${label} abierta que compactar.`
+          "No hay ninguna terminal de Claude abierta que compactar."
         );
         return;
       }
       terminal.sendText("/compact");
-      void vscode.window.setStatusBarMessage(`opencode: compactación pedida a ${label}.`, 4000);
+      void vscode.window.setStatusBarMessage("opencode: compactación pedida a Claude.", 4000);
       return;
     }
     const id = contextView.currentSessionId();
@@ -1388,8 +1480,13 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }
 
-  /** `claudeData` ya calculada (la de `refreshStats`): evita volver a leer el disco. */
-  function buildExplorerData(claudeData?: ClaudeExplorer): ExplorerData {
+  /** Skills guardadas, solo si son del proyecto abierto. */
+  function codexSkillsNow(): ExplorerCatalogItem[] {
+    return codexSkillsCache && codexSkillsCache.root === projectRoot() ? codexSkillsCache.items : [];
+  }
+
+  /** `claudeData`/`codexData` ya calculadas (las de `refreshStats`): evitan volver a leer el disco. */
+  function buildExplorerData(claudeData?: ClaudeExplorer, codexData?: CodexExplorer): ExplorerData {
     if (sessionAgent === "claude") {
       const claude = claudeData ?? claudeExplorer(projectRoot());
       return {
@@ -1408,7 +1505,7 @@ export function activate(context: vscode.ExtensionContext): void {
       };
     }
     if (sessionAgent === "codex") {
-      const codex = codexExplorer(projectRoot());
+      const codex = codexData ?? codexExplorer(projectRoot(), codexSkillsNow());
       return {
         hasProject: !!projectRoot(),
         agents: codex.agents,
@@ -1416,7 +1513,7 @@ export function activate(context: vscode.ExtensionContext): void {
         skills: codex.skills,
         plugins: codex.plugins,
         // Codex tampoco: sus rollouts solo traen tokens.
-        totals: { tokens: codex.tokens.total, workMs: 0, cost: 0, working: 0 },
+        totals: { tokens: codex.tokens.total, workMs: 0, cost: 0, working: codex.activity.length },
         autoAccept: codex.autoAccept,
         sessionAgent,
         sessionAgents: availableAgents,
@@ -1492,7 +1589,7 @@ export function activate(context: vscode.ExtensionContext): void {
   /** Lista viva de opencode: `readConfigInfo` incluiría modelos vetados o deshabilitados. */
   async function refreshModels(): Promise<void> {
     if (sessionAgent !== "opencode") {
-      // Claude y Codex no tienen API local de modelos y ya no hay vista que los pinte.
+      // Los modelos de Claude y Codex solo los pide su tablero de asignación, al abrirse.
       return;
     }
     try {
@@ -1769,7 +1866,64 @@ export function activate(context: vscode.ExtensionContext): void {
 
   /** Lo que pinta el tablero abierto, según el agente con el que se abrió. */
   function assignData(): AssignData {
-    return assignKind === "claude" ? claudeAssignData() : opencodeAssignData();
+    if (assignKind === "claude") {
+      return claudeAssignData();
+    }
+    return assignKind === "codex" ? codexAssignData() : opencodeAssignData();
+  }
+
+  /** Subagentes de Codex (TOML propio) y su sesión principal (`CODEX`). */
+  function codexAssignData(): AssignData {
+    const { project, global } = codexSubagents(projectRoot());
+    const row = (agent: ExplorerAgent, scope: "project" | "global"): AssignAgent => {
+      const label = scope === "project" ? "proyecto" : "global";
+      return {
+        name: agent.name,
+        scope,
+        model: agent.model?.trim() ?? "",
+        mode: "subagent",
+        group: scope,
+        detail:
+          agent.description?.trim() ||
+          (agent.shadowed ? `${label} · sombreado por proyecto` : label),
+      };
+    };
+    const agents: AssignAgent[] = [
+      ...project.map((a) => row(a, "project")),
+      ...global.map((a) => row(a, "global")),
+      {
+        name: "CODEX",
+        scope: "builtin",
+        model: codexMainModel(),
+        mode: "primary",
+        group: "project",
+        detail: "sesión principal",
+      },
+    ];
+    const list: AssignData["models"] = codexCatalog.map((m) => ({
+      id: m.id,
+      provider: "openai",
+      model: m.id,
+      name: m.name,
+      free: false,
+      ...(m.isDefault ? { hint: "por defecto" } : {}),
+    }));
+    for (const { model } of agents) {
+      if (model && !list.some((m) => m.id === model)) {
+        list.push({ id: model, provider: "otros", model, name: model, free: false, hint: "en uso" });
+      }
+    }
+    return {
+      kind: "codex",
+      agents,
+      models: list,
+      favoriteGroups: [],
+      activeGroup: 0,
+      profiles: [],
+      activeProfile: 0,
+      search: "",
+      disabledProviders: [],
+    };
   }
 
   /** Subagentes de Claude y su sesión principal (`CLAUDE`), con los modelos que entiende el CLI. */
@@ -1907,12 +2061,6 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   async function openAssignPanel(): Promise<void> {
-    if (sessionAgent === "codex") {
-      void vscode.window.showWarningMessage(
-        "La asignación de agentes a modelos es de opencode y Claude."
-      );
-      return;
-    }
     if (sessionAgent === "claude") {
       // Sin opencode no hay catálogo: quedan los alias y los modelos en uso.
       claudeCatalog = (await loadRegistry().catch(() => undefined))?.anthropic?.models;
@@ -1921,6 +2069,27 @@ export function activate(context: vscode.ExtensionContext): void {
         return;
       }
       assignKind = "claude";
+      AssignPanel.open(context, assignData(), {
+        onAction: handleAssignAction,
+        onReady: () => AssignPanel.current?.update(assignData()),
+      });
+      return;
+    }
+    if (sessionAgent === "codex") {
+      let failed = false;
+      codexCatalog = await codexModels().catch(() => {
+        failed = true;
+        return [];
+      });
+      if (sessionAgent !== "codex") {
+        return;
+      }
+      if (failed) {
+        void vscode.window.showWarningMessage(
+          "No se pudo leer la lista de modelos de Codex: solo salen los que ya están en uso."
+        );
+      }
+      assignKind = "codex";
       AssignPanel.open(context, assignData(), {
         onAction: handleAssignAction,
         onReady: () => AssignPanel.current?.update(assignData()),
@@ -1965,10 +2134,10 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   async function handleAssignAction(action: AssignAction): Promise<void> {
-    if (assignKind === "claude") {
-      // Con Claude solo se conecta y se suelta: ni favoritos, ni configuraciones, ni la vista de opencode.
+    if (assignKind !== "opencode") {
+      // Con Claude y Codex solo se conecta y se suelta: ni favoritos, ni configuraciones, ni la vista de opencode.
       if (action.type === "assign" || action.type === "clear") {
-        await assignClaudeModel(action);
+        await (assignKind === "claude" ? assignClaudeModel(action) : assignCodexModel(action));
       }
       return;
     }
@@ -2238,6 +2407,49 @@ export function activate(context: vscode.ExtensionContext): void {
         notice = model
           ? `Claude: «${agent.name}» usará «${model}».`
           : `Claude: «${agent.name}» hereda el modelo de la sesión.`;
+      }
+      AssignPanel.current?.update(assignData());
+      updateExplorer(buildExplorerData());
+      void vscode.window.setStatusBarMessage(notice, 6000);
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `No se pudo asignar el modelo: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  /**
+   * Tablero de Codex: el modelo va al TOML del subagente o, en `CODEX`, a config.toml. No se
+   * teclea `/model` (en Codex abre un selector): el principal vale para las sesiones nuevas.
+   * Fila y modelo se buscan en las listas actuales, como en `assignClaudeModel`.
+   */
+  async function assignCodexModel(
+    action: Extract<AssignAction, { type: "assign" | "clear" }>
+  ): Promise<void> {
+    const model = action.type === "assign" ? action.model : "";
+    if (model && !codexAssignData().models.some((m) => m.id === model)) {
+      return;
+    }
+    try {
+      let notice: string;
+      if (action.scope === "builtin") {
+        if (action.agent !== "CODEX") {
+          return;
+        }
+        await setCodexMainModel(model);
+        notice = `Codex: «CODEX» usará ${model ? `«${model}»` : "el modelo por defecto"} en las sesiones nuevas.`;
+      } else {
+        const agent = codexSubagents(projectRoot())[action.scope].find((a) => a.name === action.agent);
+        if (!agent?.filePath) {
+          void vscode.window.showWarningMessage(
+            `No hay ningún agente "${action.agent}" en ese scope.`
+          );
+          return;
+        }
+        await setCodexAgentModel(agent.filePath, model);
+        notice = model
+          ? `Codex: «${agent.name}» usará «${model}».`
+          : `Codex: «${agent.name}» hereda el modelo de la sesión.`;
       }
       AssignPanel.current?.update(assignData());
       updateExplorer(buildExplorerData());
@@ -2827,7 +3039,27 @@ export function activate(context: vscode.ExtensionContext): void {
     connectorAttempt = undefined;
   }
 
+  /** Sin `await` desde `refreshCatalog`: pregunta a Codex y no debe retrasar el resto. */
+  async function refreshCodexSkills(): Promise<void> {
+    if (sessionAgent !== "codex") {
+      return;
+    }
+    const root = projectRoot();
+    const seq = ++codexSkillsSeq;
+    try {
+      const items = await codexSkills(root);
+      if (seq !== codexSkillsSeq || sessionAgent !== "codex" || projectRoot() !== root) {
+        return;
+      }
+      codexSkillsCache = { root, items };
+      updateExplorer(buildExplorerData());
+    } catch {
+      // Sin respuesta se conserva lo anterior.
+    }
+  }
+
   async function refreshCatalog(): Promise<void> {
+    void refreshCodexSkills();
     const [mcp, skills, plugins, accept, liveMcp] = await Promise.all([
       loadMcpServers(),
       loadSkills(),
@@ -2906,25 +3138,24 @@ export function activate(context: vscode.ExtensionContext): void {
       contextView.update(
         sessionAgent === "claude" ? claudeContext(projectRoot()) : codexContext(projectRoot())
       );
-      // Claude saca las tarjetas de la misma pasada que alimenta el explorador:
-      // actividad y color por nombre sin duplicar lecturas. Codex no publica agentes en vuelo.
+      // Claude y Codex sacan las tarjetas de la misma pasada que alimenta el explorador:
+      // actividad y color por nombre sin duplicar lecturas.
       const claudeData =
         sessionAgent === "claude" ? claudeExplorer(projectRoot()) : undefined;
-      updateExplorer(buildExplorerData(claudeData));
-      if (claudeData) {
-        // Este sondeo es lo que ve los cambios en disco de Claude: el tablero, solo si cambió.
-        AssignPanel.current?.updateIfChanged(assignData());
-      }
+      const codexData =
+        sessionAgent === "codex" ? codexExplorer(projectRoot(), codexSkillsNow()) : undefined;
+      updateExplorer(buildExplorerData(claudeData, codexData));
+      // Este sondeo es lo que ve los cambios en disco: el tablero, solo si cambió.
+      AssignPanel.current?.updateIfChanged(assignData());
+      const cli = claudeData ?? codexData;
       voicePanel?.updateAgents(
-        claudeData
-          ? claudeData.activity.map((a) => ({
+        cli
+          ? cli.activity.map((a) => ({
               name: a.agent,
               streaming: a.streaming,
-              color: [
-                ...claudeData.agents.project,
-                ...claudeData.agents.global,
-                ...claudeData.agents.builtin,
-              ].find((x) => x.name === a.agent)?.color,
+              color: [...cli.agents.project, ...cli.agents.global, ...cli.agents.builtin].find(
+                (x) => x.name === a.agent
+              )?.color,
             }))
           : []
       );
@@ -3403,26 +3634,30 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   /**
-   * Abre las instrucciones de Claude del scope pedido. En proyecto, si no hay ni CLAUDE.md
-   * ni AGENTS.md (Claude Code no tiene nada que cargar) se ofrece crearlo; no se escribe
-   * a la fuerza. En global se mantiene la creación silenciosa de siempre.
+   * Abre las instrucciones que carga Claude o Codex en el scope pedido. En proyecto, si no hay
+   * ninguna se ofrece crearlas; no se escribe a la fuerza. En global se mantiene la creación
+   * silenciosa de siempre.
    */
-  async function openClaudeInstructions(scope: Scope): Promise<void> {
+  async function openCliInstructions(agent: "claude" | "codex", scope: Scope): Promise<void> {
+    const name = agent === "claude" ? "CLAUDE.md" : "AGENTS.md";
     if (scope === "project" && !projectRoot()) {
-      void vscode.window.showWarningMessage(
-        "Abre una carpeta de proyecto para editar su CLAUDE.md."
-      );
+      void vscode.window.showWarningMessage(`Abre una carpeta de proyecto para editar su ${name}.`);
       return;
     }
-    const file = claudeInstructionsFile(scope, projectRoot());
+    const file = (agent === "claude" ? claudeInstructionsFile : codexInstructionsFile)(
+      scope,
+      projectRoot()
+    );
     if (existsSync(file)) {
       await openFile(file);
       return;
     }
     if (scope === "project") {
-      const crear = "Crear CLAUDE.md";
+      const crear = `Crear ${name}`;
       const choice = await vscode.window.showInformationMessage(
-        "El proyecto no tiene CLAUDE.md ni AGENTS.md.",
+        agent === "claude"
+          ? "El proyecto no tiene CLAUDE.md ni AGENTS.md."
+          : "El proyecto no tiene AGENTS.md.",
         crear
       );
       if (choice !== crear) {
@@ -3450,7 +3685,7 @@ export function activate(context: vscode.ExtensionContext): void {
       case "editAgent": {
         if (action.scope === "builtin") {
           // La fila CLAUDE es la sesión principal: su fichero son las instrucciones.
-          await openClaudeInstructions(projectRoot() ? "project" : "global");
+          await openCliInstructions("claude", projectRoot() ? "project" : "global");
           return true;
         }
         const file = claudeAgentFile(action.name, action.scope, projectRoot());
@@ -3641,7 +3876,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
 
       case "editInstructions": {
-        await openClaudeInstructions(action.scope);
+        await openCliInstructions("claude", action.scope);
         return true;
       }
 
@@ -3655,47 +3890,57 @@ export function activate(context: vscode.ExtensionContext): void {
    * acción era suya; las que no lo son siguen el camino de opencode.
    */
   async function handleCodexAction(action: ExplorerAction): Promise<boolean> {
-    const config = codexConfigFile();
     switch (action.type) {
-      case "editAgent":
-        // Los agentes de Codex son tablas del config.toml, no ficheros sueltos.
-        if (existsSync(config)) {
-          await openFile(config);
+      case "editAgent": {
+        if (action.scope === "builtin") {
+          // La fila CODEX es la sesión principal: su fichero son las instrucciones.
+          await openCliInstructions("codex", projectRoot() ? "project" : "global");
+          return true;
+        }
+        // Los antiguos (`[agents.x]`) abren config.toml; el resto, su TOML.
+        const file = codexExplorer(projectRoot()).agents[action.scope].find(
+          (a) => a.name === action.name
+        )?.filePath;
+        if (file && existsSync(file)) {
+          await openFile(file);
         } else {
-          void vscode.window.showWarningMessage("No encuentro la configuración de Codex.");
+          void vscode.window.showWarningMessage("No encuentro el fichero de ese agente de Codex.");
         }
         return true;
+      }
 
       case "createAgent": {
         const name = await vscode.window.showInputBox({
           prompt: "Nombre del agente de Codex",
           placeHolder: "mi-agente",
           validateInput: (v) =>
-            /^[a-z0-9][a-z0-9-]*$/.test(v) ? undefined : "Minúsculas, números y guiones",
+            /^[a-z0-9][a-z0-9_-]*$/.test(v) ? undefined : "Minúsculas, números, guion y guion bajo",
         });
         if (!name) {
           return true;
         }
-        let text = "";
-        try {
-          text = await fs.readFile(config, "utf8");
-        } catch {
-          // Sin config.toml todavía: se crea con la tabla del agente.
+        let scope: Scope = "global";
+        if (projectRoot()) {
+          const picked = await vscode.window.showQuickPick(
+            [
+              { label: "Proyecto", description: ".codex/agents (solo este proyecto)", scope: "project" as const },
+              { label: "Usuario", description: "~/.codex/agents (global)", scope: "global" as const },
+            ],
+            { title: "Scope", placeHolder: "¿Dónde se crea el agente?" }
+          );
+          if (!picked) {
+            return true;
+          }
+          scope = picked.scope;
         }
-        if (findTable(text, ["agents", name])) {
-          void vscode.window.showWarningMessage(`Ya existe un agente "${name}" en ese scope.`);
-          await openFile(config);
-          return true;
-        }
         try {
-          await writeAtomic(config, setValue(text, ["agents", name], "description", ""));
+          await openFile(await createCodexAgent(scope, name, projectRoot()));
         } catch (err) {
           void vscode.window.showErrorMessage(
             `No se pudo crear el agente: ${err instanceof Error ? err.message : String(err)}`
           );
           return true;
         }
-        await openFile(config);
         refresh();
         return true;
       }
@@ -3704,7 +3949,10 @@ export function activate(context: vscode.ExtensionContext): void {
       case "togglePlugin": {
         const isMcp = action.type === "toggleMcp";
         const codex = codexExplorer(projectRoot());
-        const item = (isMcp ? codex.mcp : codex.plugins).find((i) => i.name === action.name);
+        // Un MCP de proyecto puede llamarse como uno global: manda también el scope.
+        const item = (isMcp ? codex.mcp : codex.plugins).find(
+          (i) => i.name === action.name && i.scope === action.scope
+        );
         if (!item) {
           void vscode.window.showWarningMessage(
             `No encuentro ese ${isMcp ? "servidor MCP" : "plugin"} en la configuración de Codex.`
@@ -3712,7 +3960,7 @@ export function activate(context: vscode.ExtensionContext): void {
           return true;
         }
         try {
-          await setCodexItem(isMcp ? "mcp" : "plugin", action.name, !item.enabled);
+          await setCodexItem(isMcp ? "mcp" : "plugin", action.name, !item.enabled, item.filePath);
         } catch (err) {
           void vscode.window.showErrorMessage(
             `No se pudo actualizar: ${err instanceof Error ? err.message : String(err)}`
@@ -3722,13 +3970,24 @@ export function activate(context: vscode.ExtensionContext): void {
         return true;
       }
 
-      case "toggleSkill":
-        try {
-          await setCodexItem("skill", action.name, false);
-        } catch (err) {
-          void vscode.window.showWarningMessage(err instanceof Error ? err.message : String(err));
+      case "toggleSkill": {
+        const skill = codexSkillsNow().find(
+          (i) => i.name === action.name && i.scope === action.scope
+        );
+        if (!skill?.filePath) {
+          void vscode.window.showWarningMessage("No encuentro esa skill de Codex.");
+          return true;
         }
+        try {
+          await setCodexSkill(skill.filePath, !skill.enabled);
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `No se pudo actualizar: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+        await refreshCodexSkills();
         return true;
+      }
 
       case "addPlugin":
         // Los plugins de Codex se declaran en el TOML; aquí no se inventan.
@@ -3750,26 +4009,7 @@ export function activate(context: vscode.ExtensionContext): void {
         return true;
 
       case "editInstructions": {
-        if (action.scope === "project" && !projectRoot()) {
-          void vscode.window.showWarningMessage(
-            "Abre una carpeta de proyecto para editar su AGENTS.md."
-          );
-          return true;
-        }
-        // El editor de AGENTS.md es de opencode: aquí se abre el fichero tal cual.
-        const file = codexInstructionsFile(action.scope, projectRoot());
-        if (!existsSync(file)) {
-          try {
-            await fs.mkdir(path.dirname(file), { recursive: true });
-            await writeAtomic(file, "");
-          } catch (err) {
-            void vscode.window.showErrorMessage(
-              `No se pudo crear ${path.basename(file)}: ${err instanceof Error ? err.message : String(err)}`
-            );
-            return true;
-          }
-        }
-        await openFile(file);
+        await openCliInstructions("codex", action.scope);
         return true;
       }
 
@@ -3827,14 +4067,19 @@ export function activate(context: vscode.ExtensionContext): void {
           terminal.sendText(sessionAgent);
         }
         // El árbol de sesiones, a la derecha de la terminal recién abierta.
-        if (sessionAgent === "opencode" || sessionAgent === "claude") {
-          // El panel es singleton: el agente se mira al llamar, no al abrir.
-          SessionsPanel.open(context, {
-            load: (id, dir, title) =>
-              sessionAgent === "claude" ? openClaudeSession(id, dir, title) : openOpencodeSession(id, dir, title),
-            request: () => (sessionAgent === "claude" ? Promise.resolve(claudeSessionGroups()) : sessionGroups()),
-          });
-        }
+        // El panel es singleton: el agente se mira al llamar, no al abrir.
+        SessionsPanel.open(context, {
+          load: (id, dir, title) =>
+            ({ opencode: openOpencodeSession, claude: openClaudeSession, codex: openCodexSession })[
+              sessionAgent
+            ](id, dir, title),
+          request: async () => {
+            if (sessionAgent === "codex") {
+              return codexSessionGroups();
+            }
+            return sessionAgent === "claude" ? claudeSessionGroups() : sessionGroups();
+          },
+        });
         return;
       }
 

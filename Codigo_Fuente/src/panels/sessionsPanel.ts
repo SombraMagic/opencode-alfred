@@ -1,6 +1,6 @@
 /**
- * Panel SESIONES: desplegable de proyectos de opencode o Claude y, debajo, las sesiones del elegido de
- * la más nueva a la más vieja, en una pestaña central. Al pulsar una sesión, el host la retoma con `opencode -s <id>` o `claude --resume <id>` en la carpeta de su proyecto.
+ * Panel SESIONES: desplegable de proyectos de opencode, Claude o Codex y, debajo, las sesiones del elegido de
+ * la más nueva a la más vieja, en una pestaña central. Al pulsar una sesión, el host la retoma con `opencode -s <id>`, `claude --resume <id>` o `codex resume <id>` en la carpeta de su proyecto.
  *
  * El marcado está en `media/sessions.html` (lo escribe `interfaz`): aquí solo se rellenan los
  * huecos `%%CSP%% %%NONCE%% %%THEME_LINKS%% %%THEME_SCRIPT%% %%STYLE%% %%SCRIPT%%` (los mismos
@@ -44,7 +44,7 @@ export interface SessionsPanelHandlers {
   request(): Promise<{ groups: SessionGroup[]; error?: string }>;
 }
 
-/** Id de sesión que admiten opencode y Claude: el que se pasa a `-s` o `--resume` sin comillas ni escapes. */
+/** Id de sesión que admiten opencode, Claude y Codex: el que se pasa al CLI sin comillas ni escapes. */
 const SESSION_ID = /^[A-Za-z0-9_-]{1,120}$/;
 /** Tope de la carpeta: una ruta más larga no cabe en ningún sistema de ficheros real. */
 const MAX_DIR = 400;

@@ -3,8 +3,8 @@
  *
  * Detecta qué agentes hay en el equipo, da de alta el servidor donde falte y
  * lo enciende o apaga. En opencode y Claude Code usa su CLI (en el JSON de
- * Claude Code viven credenciales: nunca se escribe a mano); en Claude Desktop
- * y Cursor, su JSON de configuración MCP.
+ * Claude Code viven credenciales: nunca se escribe a mano); en Codex, la API de su
+ * app-server; en Claude Desktop y Cursor, su JSON de configuración MCP.
  */
 import type * as vscode from "vscode";
 import { execFile } from "node:child_process";
@@ -19,6 +19,9 @@ import {
   type McpServer,
 } from "../agents/catalog";
 import { resolveCommand } from "../agents/executable";
+import { codexConfigFile, setCodexItem } from "../providers/codex";
+import { codexCall } from "../providers/codexServer";
+import { findTable, getValue } from "../providers/toml";
 
 /** Nombre con el que se registra el servidor MCP de la extensión (voz y pizarra). */
 export const MCP_NAME = "mcp_alfred";
@@ -26,7 +29,7 @@ export const MCP_NAME = "mcp_alfred";
 /** Clave en `globalState`: la persona apagó el MCP a mano. */
 export const MCP_OFF_KEY = "opencodeAgents.mcpOff";
 
-export type McpAgentId = "opencode" | "claude-code" | "claude-desktop" | "cursor";
+export type McpAgentId = "opencode" | "claude-code" | "claude-desktop" | "cursor" | "codex";
 
 export interface McpAgentState {
   id: McpAgentId;
@@ -49,6 +52,7 @@ const LABELS: Record<McpAgentId, string> = {
   "claude-code": "Claude Code",
   "claude-desktop": "Claude Desktop",
   cursor: "Cursor",
+  codex: "Codex",
 };
 
 /**
@@ -132,12 +136,15 @@ function claudeCodePath(): string {
 
 /** Agentes presentes de verdad en el equipo. */
 async function presentAgents(): Promise<McpAgentId[]> {
-  const [opencode, claude] = await Promise.all([hasCommand("opencode"), hasCommand("claude")]);
+  const [opencode, claude, codex] = await Promise.all(
+    ["opencode", "claude", "codex"].map(hasCommand),
+  );
   const present: McpAgentId[] = [];
   if (opencode) present.push("opencode");
   if (claude) present.push("claude-code");
   if (existsSync(claudeDesktopPath())) present.push("claude-desktop");
   if (existsSync(join(homedir(), ".cursor"))) present.push("cursor");
+  if (codex) present.push("codex");
   return present;
 }
 
@@ -176,6 +183,28 @@ function readJsonEntry(
   }
 }
 
+/** Tabla `[mcp_servers.mcp_alfred]` del `config.toml` de Codex; solo se lee. */
+function readCodexEntry(script?: string): { installed: boolean; disabled: boolean; stale: boolean } {
+  const table = ["mcp_servers", MCP_NAME];
+  let text = "";
+  try {
+    text = readFileSync(codexConfigFile(), "utf8");
+  } catch {
+    // Sin config.toml: no está instalado.
+  }
+  if (!findTable(text, table)) return { installed: false, disabled: false, stale: false };
+  // En TOML la ruta puede ir entre comillas simples (literal) o dobles con `\\` escapado.
+  const norm = (v: string) => {
+    const s = v.replace(/\\\\/g, "\\");
+    return process.platform === "win32" ? s.toLowerCase() : s;
+  };
+  return {
+    installed: true,
+    disabled: getValue(text, table, "enabled") === "false",
+    stale: script !== undefined && !norm(getValue(text, table, "args") ?? "").includes(norm(script)),
+  };
+}
+
 /** Servidor `mcp_alfred` en la config global de opencode. */
 async function opencodeServer(): Promise<McpServer | undefined> {
   try {
@@ -199,10 +228,13 @@ async function stateOf(
     const server = await opencodeServer();
     return { installed: Boolean(server), enabled: Boolean(server?.enabled), stale: false };
   }
-  const entry = readJsonEntry(
-    id === "claude-code" ? claudeCodePath() : id === "claude-desktop" ? claudeDesktopPath() : cursorPath(),
-    script,
-  );
+  const entry =
+    id === "codex"
+      ? readCodexEntry(script)
+      : readJsonEntry(
+          id === "claude-code" ? claudeCodePath() : id === "claude-desktop" ? claudeDesktopPath() : cursorPath(),
+          script,
+        );
   return { installed: entry.installed, enabled: entry.installed && !entry.disabled, stale: entry.stale };
 }
 
@@ -275,6 +307,17 @@ async function enableClaudeCode(command: string, args: string[]): Promise<void> 
   // `mcp get` devuelve exit 0 solo si el servidor existe.
   const check = await run("claude", ["mcp", "get", MCP_NAME]);
   if (!check.ok) throw new Error("Claude Code no confirma la entrada");
+}
+
+/** Da de alta en Codex con la API de su app-server, que conserva comentarios y resto. */
+async function enableCodex(command: string, args: string[], script: string): Promise<void> {
+  await codexCall("config/value/write", {
+    keyPath: `mcp_servers.${MCP_NAME}`,
+    value: { command, args, enabled: true },
+    mergeStrategy: "upsert",
+  });
+  const check = readCodexEntry(script);
+  if (!check.installed || check.disabled || check.stale) throw new Error("Codex no confirma la entrada");
 }
 
 /** Formato que usa `jsonc-parser` al insertar: el del resto de la extensión. */
@@ -353,6 +396,7 @@ async function enableAll(context: vscode.ExtensionContext): Promise<Outcome> {
       }
       if (id === "opencode") await enableOpencode(command, args);
       else if (id === "claude-code") await enableClaudeCode(command, args);
+      else if (id === "codex") await enableCodex(command, args, script);
       else writeJsonConfig(jsonPathOf(id), command, args);
       outcome.changed.push(label);
     } catch (err) {
@@ -379,6 +423,13 @@ async function disableAll(context: vscode.ExtensionContext): Promise<Outcome> {
           continue;
         }
         await setOpencodeMcpEnabled(server, false);
+      } else if (id === "codex") {
+        // Como en opencode: la entrada se queda, con `enabled = false`.
+        if (!state.enabled) {
+          outcome.already.push(label);
+          continue;
+        }
+        await setCodexItem("mcp", MCP_NAME, false);
       } else if (id === "claude-code") {
         const res = await run("claude", ["mcp", "remove", "--scope", "user", MCP_NAME]);
         if (!res.ok) throw new Error(res.out.slice(0, 200) || "claude mcp remove falló");

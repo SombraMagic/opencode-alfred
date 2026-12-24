@@ -67,11 +67,10 @@
       ? "Gestionar los conectores de opencode"
       : "Solo con opencode";
 
-    // ASIGNAR AGENTES vale con opencode y con Claude: el tablero escribe el `model:` de sus
-    // agentes. Codex no tiene dónde.
-    const asignable = opencode || data.sessionAgent === "claude";
+    // ASIGNAR AGENTES vale con los tres: el tablero escribe el modelo de sus agentes.
+    const asignable = opencode || data.sessionAgent === "claude" || data.sessionAgent === "codex";
     el.assign.disabled = !asignable;
-    el.assign.title = asignable ? "Asignar agentes a modelos" : "Solo con opencode y Claude";
+    el.assign.title = asignable ? "Asignar agentes a modelos" : "Solo con opencode, Claude y Codex";
     el.assign.setAttribute("aria-label", el.assign.title);
 
     // COMPARAR MODELOS también es de opencode: las fichas salen de su catálogo vivo.

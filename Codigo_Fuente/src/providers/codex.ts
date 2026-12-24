@@ -2,24 +2,26 @@
  * Lectura y edición de la configuración de Codex (`~/.codex/config.toml`) para el
  * Explorador. Las escrituras son quirúrgicas: solo tocan la clave pedida, vía
  * `setValue` de `toml.ts`, y el fichero solo se reescribe si el texto cambia.
+ * También lee los agentes (`agents/*.toml`) y los rollouts de sesión, todo por disco.
  */
 import {
   closeSync,
+  existsSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
   statSync,
-  type Dirent,
 } from "fs";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
+import * as zlib from "zlib";
 import { isSamePath } from "../agents/paths";
-import { parseAgentFile } from "../agents/parser";
 import { writeAtomic } from "../agents/store";
 import type { ExplorerAgent, ExplorerCatalogItem } from "../panels/explorerPanel";
 import type { ContextWindowInfo } from "../stats/contextWindow";
+import { apportion } from "./claude";
 import { findTable, getValue, listTables, setValue } from "./toml";
 
 export interface CodexExplorer {
@@ -28,6 +30,8 @@ export interface CodexExplorer {
   skills: ExplorerCatalogItem[];
   plugins: ExplorerCatalogItem[];
   autoAccept: boolean;
+  /** Agentes en marcha ahora mismo (la sesión principal se llama `CODEX`). */
+  activity: CodexActivity[];
   /** Tokens del proyecto: histórico de rollouts y sesión en curso. */
   tokens: CodexTokens;
 }
@@ -57,11 +61,20 @@ export function codexInstructionsFile(
   return path.join(projectRoot, "AGENTS.md");
 }
 
+/** `<proyecto>/.codex`; `undefined` sin proyecto o si es la propia carpeta global. */
+function projectCodexDir(projectRoot: string | undefined): string | undefined {
+  if (!projectRoot) {
+    return undefined;
+  }
+  const dir = path.join(projectRoot, ".codex");
+  return isSamePath(dir, codexHome()) ? undefined : dir;
+}
+
 /* --------------------------------- lectura -------------------------------- */
 
-function readConfig(): string {
+function readText(file: string): string {
   try {
-    return readFileSync(codexConfigFile(), "utf8");
+    return readFileSync(file, "utf8");
   } catch {
     return "";
   }
@@ -69,36 +82,87 @@ function readConfig(): string {
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
-function readAgents(text: string, file: string): ExplorerAgent[] {
-  return listTables(text, ["agents"])
-    .map((name) => ({
-      name,
-      // Los agentes de Codex son roles de multiagente: siempre globales y sin actividad.
-      mode: "subagent" as const,
-      scope: "global" as const,
-      description: getValue(text, ["agents", name], "description"),
-      filePath: file,
-      working: false,
-      streaming: false,
-      tokens: 0,
-      // Los rollouts de Codex no dicen qué rol gastó los tokens: cada fila va a 0 y el
-      // total del proyecto viaja en CodexExplorer.tokens.
-      tokensTotal: 0,
-      tokensSession: 0,
-      workMs: 0,
-      cost: 0,
-    }))
-    .sort(byName);
+function names(dir: string): string[] {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
-function readMcp(text: string, file: string): ExplorerCatalogItem[] {
+function agentRow(
+  name: string,
+  scope: "project" | "global",
+  filePath: string,
+  description: string | undefined,
+  model?: string
+): ExplorerAgent {
+  return {
+    name,
+    mode: "subagent",
+    scope,
+    description,
+    model,
+    filePath,
+    working: false,
+    streaming: false,
+    tokens: 0,
+    tokensTotal: 0,
+    tokensSession: 0,
+    workMs: 0,
+    cost: 0,
+  };
+}
+
+/** Un agente por TOML; el nombre es la clave `name`, sin ella Codex no lo carga. */
+function readAgentFiles(dir: string, scope: "project" | "global"): ExplorerAgent[] {
+  const out = new Map<string, ExplorerAgent>();
+  for (const entry of names(dir).sort()) {
+    if (!entry.toLowerCase().endsWith(".toml")) {
+      continue;
+    }
+    const file = path.join(dir, entry);
+    const text = readText(file);
+    const name = getValue(text, [], "name")?.trim();
+    if (name && !out.has(name)) {
+      out.set(
+        name,
+        agentRow(name, scope, file, getValue(text, [], "description"), getValue(text, [], "model"))
+      );
+    }
+  }
+  return [...out.values()].sort(byName);
+}
+
+/** Forma antigua: `[agents.<nombre>]` en config.toml, siempre globales. */
+function readConfigAgents(text: string, file: string): ExplorerAgent[] {
+  return listTables(text, ["agents"]).map((name) =>
+    agentRow(name, "global", file, getValue(text, ["agents", name], "description"))
+  );
+}
+
+/** Subagentes con fichero TOML propio, de proyecto y globales: lo que pinta el tablero. */
+export function codexSubagents(projectRoot: string | undefined): {
+  project: ExplorerAgent[];
+  global: ExplorerAgent[];
+} {
+  const dir = projectCodexDir(projectRoot);
+  const project = dir ? readAgentFiles(path.join(dir, "agents"), "project") : [];
+  const shadowing = new Set(project.map((a) => a.name));
+  const global = readAgentFiles(path.join(codexHome(), "agents"), "global").map((a) =>
+    shadowing.has(a.name) ? { ...a, shadowed: true } : a
+  );
+  return { project, global };
+}
+
+function readMcp(text: string, file: string, scope: "project" | "global"): ExplorerCatalogItem[] {
   return listTables(text, ["mcp_servers"])
     .map((name) => {
       const table = ["mcp_servers", name];
       const command = getValue(text, table, "command")?.trim();
       return {
         name,
-        scope: "global" as const,
+        scope,
         // `enabled` ausente = servidor activo.
         enabled: getValue(text, table, "enabled") !== "false",
         detail: command || (getValue(text, table, "url") ? "http" : undefined),
@@ -106,39 +170,6 @@ function readMcp(text: string, file: string): ExplorerCatalogItem[] {
       };
     })
     .sort(byName);
-}
-
-function readSkills(): ExplorerCatalogItem[] {
-  const dir = path.join(codexHome(), "skills");
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const out: ExplorerCatalogItem[] = [];
-  for (const entry of entries) {
-    // `.system` son las skills internas de Codex: no se listan.
-    if (!entry.isDirectory() || entry.name === ".system") {
-      continue;
-    }
-    const file = path.join(dir, entry.name, "SKILL.md");
-    try {
-      const { frontmatter } = parseAgentFile(readFileSync(file, "utf8"));
-      out.push({
-        name: entry.name,
-        scope: "global",
-        enabled: true,
-        // Codex no documenta forma de desactivar una skill: solo se muestra.
-        toggleable: false,
-        detail: frontmatter.description,
-        filePath: file,
-      });
-    } catch {
-      // Sin SKILL.md o con frontmatter ilegible: no es una skill utilizable.
-    }
-  }
-  return out.sort(byName);
 }
 
 function readPlugins(text: string, file: string): ExplorerCatalogItem[] {
@@ -156,25 +187,213 @@ function readPlugins(text: string, file: string): ExplorerCatalogItem[] {
     .sort(byName);
 }
 
-export function codexExplorer(projectRoot: string | undefined): CodexExplorer {
+export function codexExplorer(
+  projectRoot: string | undefined,
+  skills: ExplorerCatalogItem[] = []
+): CodexExplorer {
   const file = codexConfigFile();
-  const text = readConfig();
+  const text = readText(file);
+  const dir = projectCodexDir(projectRoot);
+  const projectFile = dir ? path.join(dir, "config.toml") : undefined;
+
+  const rollouts = projectRollouts(projectRoot);
+  const tokens = tokensOf(rollouts);
+  const activity = activityOf(rollouts);
+  const withActivity = (agents: ExplorerAgent[]): ExplorerAgent[] =>
+    agents.map((agent) => {
+      const live = activity.find((a) => a.agent === agent.name);
+      // Cada fila lleva lo suyo: la sesión principal el histórico del proyecto, un subagente
+      // el de su último subhilo de la sesión en curso.
+      const own = tokens.byAgent.get(agent.name) ?? 0;
+      const main = agent.mode === "builtin";
+      return {
+        ...agent,
+        working: !!live,
+        streaming: live?.streaming === true,
+        tokensTotal: main ? tokens.total : own,
+        tokensSession: main ? tokens.session : own,
+      };
+    });
+
+  const { project, global } = codexSubagents(projectRoot);
+  const taken = new Set(global.map((a) => a.name));
+  const shadowing = new Set(project.map((a) => a.name));
+  const legacy = readConfigAgents(text, file)
+    .filter((a) => !taken.has(a.name))
+    .map((a) => (shadowing.has(a.name) ? { ...a, shadowed: true } : a));
+  const main: ExplorerAgent = {
+    ...agentRow(
+      "CODEX",
+      "global",
+      codexInstructionsFile(projectRoot ? "project" : "global", projectRoot),
+      undefined
+    ),
+    mode: "builtin",
+    scope: "builtin",
+  };
   return {
-    agents: { project: [], global: readAgents(text, file), builtin: [] },
-    mcp: readMcp(text, file),
-    skills: readSkills(),
+    agents: {
+      project: withActivity(project),
+      global: withActivity([...global, ...legacy].sort(byName)),
+      builtin: withActivity([main]),
+    },
+    mcp: [
+      ...readMcp(text, file, "global"),
+      ...(projectFile ? readMcp(readText(projectFile), projectFile, "project") : []),
+    ],
+    skills,
     plugins: readPlugins(text, file),
     autoAccept: getValue(text, [], "approval_policy") === "never",
-    tokens: codexTokens(projectRoot),
+    activity,
+    tokens,
   };
 }
 
-/* -------------------------------- contexto -------------------------------- */
+/* -------------------------------- rollouts -------------------------------- */
 
-let contextCache: { key: string; info: ContextWindowInfo } | undefined;
+/** Rollouts que se miran, de todos los proyectos. */
+const MAX_ROLLOUTS = 200;
+/** Un turno abierto sin escrituras en este tiempo es un cierre brusco. */
+const ACTIVE_WINDOW_MS = 15 * 60_000;
+/** Un rollout tocado en los últimos 3 s se considera generando. */
+const STREAMING_WINDOW_MS = 3000;
+
+type ZstdZlib = typeof zlib & { zstdDecompressSync?: (buf: Buffer) => Buffer };
+
+/** Lo que no cambia en la vida de un rollout: su `session_meta`. */
+interface RolloutHead {
+  id: string;
+  /** Sesión raíz a la que pertenece. */
+  session: string;
+  parent: string;
+  cwd: string;
+  root: boolean;
+  /** Rol de un subagente lanzado; las revisiones internas no tienen. */
+  agent?: string;
+}
+
+interface Rollout {
+  file: string;
+  at: number;
+  sig: string;
+  head: RolloutHead;
+}
+
+/** Caracteres de cada parte del contexto. */
+interface Chars {
+  system: number;
+  memory: number;
+  user: number;
+  assistant: number;
+  toolUse: number;
+  toolResult: number;
+}
+
+interface RolloutData {
+  used: number;
+  limit: number;
+  model: string;
+  /** El último evento de turno es `task_started`. */
+  open: boolean;
+  chars: Chars;
+}
+
+const headCache = new Map<string, RolloutHead>();
+const dataCache = new Map<string, { sig: string; data: RolloutData }>();
+
+type Json = Record<string, unknown>;
+type RolloutLine = { type?: string; payload?: Json };
+
+function obj(value: unknown): Json | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : undefined;
+}
+
+function str(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
 
 function num(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function parseLine<T>(line: string): T | undefined {
+  try {
+    return JSON.parse(line) as T;
+  } catch {
+    return undefined; // Línea a medio escribir de una sesión viva.
+  }
+}
+
+/** Texto de un rollout; `undefined` si no se puede leer (o es `.zst` y el host no trae zstd). */
+function readRollout(file: string): string | undefined {
+  try {
+    if (!file.endsWith(".zst")) {
+      return readFileSync(file, "utf8");
+    }
+    const unzstd = (zlib as ZstdZlib).zstdDecompressSync;
+    return unzstd ? unzstd(readFileSync(file)).toString("utf8") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Primera línea completa sin leer el fichero entero (salvo `.zst`, que hay que descomprimir). */
+function firstLine(file: string): string | undefined {
+  if (file.endsWith(".zst")) {
+    return readRollout(file)?.split("\n", 1)[0];
+  }
+  let fd: number | undefined;
+  try {
+    fd = openSync(file, "r");
+    const chunks: Buffer[] = [];
+    // `base_instructions` ocupa decenas de KB; 4 MB de tope.
+    for (let at = 0; at < 4 << 20; ) {
+      const buffer = Buffer.alloc(65536);
+      const read = readSync(fd, buffer, 0, buffer.length, at);
+      const end = buffer.subarray(0, read).indexOf(10);
+      chunks.push(buffer.subarray(0, end < 0 ? read : end));
+      if (end >= 0) {
+        return Buffer.concat(chunks).toString("utf8");
+      }
+      if (read === 0) {
+        break;
+      }
+      at += read;
+    }
+    return undefined; // Cabecera a medio escribir.
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      closeSync(fd);
+    }
+  }
+}
+
+function rolloutHead(file: string): RolloutHead | undefined {
+  const hit = headCache.get(file);
+  if (hit) {
+    return hit;
+  }
+  const meta = parseLine<RolloutLine>(firstLine(file) ?? "");
+  const p = meta?.type === "session_meta" ? meta.payload : undefined;
+  if (!p) {
+    return undefined;
+  }
+  const subagent = obj(p.source)?.subagent;
+  const spawn = obj(obj(subagent)?.thread_spawn);
+  const parent = str(p.parent_thread_id) || str(spawn?.parent_thread_id);
+  const id = str(p.id) || str(p.session_id);
+  const head: RolloutHead = {
+    id,
+    session: str(p.session_id) || id,
+    parent,
+    cwd: str(p.cwd).replace(/^\\\\\?\\UNC\\/i, "\\\\").replace(/^\\\\\?\\/, ""),
+    root: !parent && !subagent,
+    agent: spawn ? str(spawn.agent_role) || str(spawn.agent_nickname) || undefined : undefined,
+  };
+  headCache.set(file, head);
+  return head;
 }
 
 function subdirs(dir: string): string[] {
@@ -187,100 +406,206 @@ function subdirs(dir: string): string[] {
   }
 }
 
-/** Los 20 rollouts más recientes. La carpeta y el nombre llevan la fecha, así que ordenan solos. */
-function recentRollouts(): string[] {
+/** Rollouts del proyecto entre los 200 últimos, el escrito más recientemente primero. */
+function projectRollouts(projectRoot: string | undefined): Rollout[] {
+  if (!projectRoot) {
+    return [];
+  }
   const base = path.join(codexHome(), "sessions");
-  const out: string[] = [];
+  const out: Rollout[] = [];
+  let seen = 0;
+  // La carpeta y el nombre llevan la fecha, así que ordenan solos.
   for (const year of subdirs(base).sort().reverse()) {
     for (const month of subdirs(path.join(base, year)).sort().reverse()) {
       for (const day of subdirs(path.join(base, year, month)).sort().reverse()) {
         const dir = path.join(base, year, month, day);
-        let names: string[];
-        try {
-          names = readdirSync(dir).filter((n) => n.startsWith("rollout-") && n.endsWith(".jsonl"));
-        } catch {
-          continue;
+        // El mismo rollout puede estar en `.jsonl` y `.jsonl.zst`: gana el más nuevo.
+        const newest = new Map<string, { file: string; at: number; sig: string }>();
+        for (const name of names(dir)) {
+          if (!name.startsWith("rollout-") || !/\.jsonl(\.zst)?$/.test(name)) {
+            continue;
+          }
+          const file = path.join(dir, name);
+          let at: number;
+          let sig: string;
+          try {
+            const st = statSync(file);
+            at = st.mtimeMs;
+            sig = `${st.mtimeMs}:${st.size}`;
+          } catch {
+            continue;
+          }
+          const stem = name.replace(/\.zst$/, "");
+          if (at > (newest.get(stem)?.at ?? -1)) {
+            newest.set(stem, { file, at, sig });
+          }
         }
-        for (const name of names.sort().reverse()) {
-          out.push(path.join(dir, name));
-          if (out.length >= 20) {
-            return out;
+        for (const stem of [...newest.keys()].sort().reverse()) {
+          if (++seen > MAX_ROLLOUTS) {
+            return out.sort((a, b) => b.at - a.at);
+          }
+          const item = newest.get(stem)!;
+          const head = rolloutHead(item.file);
+          if (head && isSamePath(head.cwd, projectRoot)) {
+            out.push({ ...item, head });
           }
         }
       }
     }
   }
-  return out;
+  return out.sort((a, b) => b.at - a.at);
 }
 
-/** Cabecera del rollout sin leer el fichero entero. */
-function firstLine(file: string): string {
-  let fd: number | undefined;
-  try {
-    fd = openSync(file, "r");
-    const buffer = Buffer.alloc(65536);
-    const read = readSync(fd, buffer, 0, buffer.length, 0);
-    const text = buffer.toString("utf8", 0, read);
-    const end = text.indexOf("\n");
-    return end < 0 ? text : text.slice(0, end);
-  } catch {
-    return "";
-  } finally {
-    if (fd !== undefined) {
-      try {
-        closeSync(fd);
-      } catch {
-        /* ignore */
+/** Caracteres de texto de una cadena o lista de bloques; las imágenes no cuentan. */
+function textLength(content: unknown): number {
+  if (typeof content === "string") {
+    return content.length;
+  }
+  return Array.isArray(content)
+    ? content.reduce((n: number, part) => n + str(obj(part)?.text).length, 0)
+    : 0;
+}
+
+function addItem(chars: Chars, item: Json): void {
+  const type = str(item.type);
+  if (type === "message") {
+    if (item.role === "developer") {
+      chars.system += textLength(item.content);
+    } else if (item.role === "assistant") {
+      chars.assistant += textLength(item.content);
+    } else if (Array.isArray(item.content)) {
+      for (const part of item.content) {
+        const text = str(obj(part)?.text);
+        const start = text.trimStart();
+        if (start.startsWith("# AGENTS.md") || start.startsWith("<user_instructions>")) {
+          chars.memory += text.length;
+        } else if (start.startsWith("<environment_context>")) {
+          chars.system += text.length;
+        } else {
+          chars.user += text.length;
+        }
+      }
+    }
+  } else if (type === "function_call") {
+    chars.toolUse += str(item.arguments).length;
+  } else if (type === "custom_tool_call") {
+    chars.toolUse += str(item.input).length;
+  } else if (type.endsWith("_output")) {
+    chars.toolResult += textLength(item.output);
+  }
+}
+
+function parseRollout(text: string): RolloutData {
+  const chars: Chars = { system: 0, memory: 0, user: 0, assistant: 0, toolUse: 0, toolResult: 0 };
+  const data: RolloutData = { used: 0, limit: 0, model: "", open: false, chars };
+  let base: number | undefined;
+  for (const line of text.split("\n")) {
+    // Filtro barato: el resto de eventos repite contenido y no se parsea.
+    if (
+      !/"(session_meta|turn_context|response_item|compacted|token_count|task_started|task_complete|turn_aborted)"/.test(
+        line
+      )
+    ) {
+      continue;
+    }
+    const item = parseLine<RolloutLine>(line);
+    const payload = obj(item?.payload);
+    if (!item || !payload) {
+      continue;
+    }
+    if (item.type === "session_meta") {
+      // Solo la primera: es la propia del rollout.
+      base ??= str(obj(payload.base_instructions)?.text ?? payload.base_instructions).length;
+    } else if (item.type === "turn_context") {
+      data.model = str(payload.model).trim() || data.model;
+    } else if (item.type === "response_item") {
+      addItem(chars, payload);
+    } else if (item.type === "compacted") {
+      // Lo anterior ya no viaja al modelo: queda el resumen.
+      chars.user = chars.assistant = chars.toolUse = chars.toolResult = 0;
+      const history = Array.isArray(payload.replacement_history) ? payload.replacement_history : [];
+      chars.assistant =
+        history.reduce((n: number, entry) => n + textLength(obj(entry)?.content), 0) ||
+        str(payload.message).length;
+    } else if (item.type === "event_msg") {
+      if (payload.type === "task_started") {
+        data.open = true;
+      } else if (payload.type === "task_complete" || payload.type === "turn_aborted") {
+        data.open = false;
+      } else if (payload.type === "token_count") {
+        const info = obj(payload.info);
+        // `info: null` sólo refresca los rate limits: no borra la última medición.
+        if (info) {
+          // Tras compactar, `used` no cambia hasta el siguiente `token_count` con uso.
+          data.used = num(obj(info.last_token_usage)?.total_tokens);
+          data.limit = num(info.model_context_window) || data.limit;
+        }
       }
     }
   }
+  chars.system += base ?? 0;
+  return data;
 }
 
-type RolloutLine = { type?: string; payload?: Record<string, unknown> };
-
-function parseLine<T>(line: string): T | undefined {
-  try {
-    return JSON.parse(line) as T;
-  } catch {
-    return undefined; // Línea a medio escribir de una sesión viva.
+/** Datos del rollout, cacheados por firma: un fichero solo se relee si cambió. */
+function rolloutData(rollout: Rollout): RolloutData {
+  const hit = dataCache.get(rollout.file);
+  if (hit && hit.sig === rollout.sig) {
+    return hit.data;
   }
+  // Sin desalojo: cada pasada recorre como mucho 200 ficheros por proyecto.
+  const data = parseRollout(readRollout(rollout.file) ?? "");
+  dataCache.set(rollout.file, { sig: rollout.sig, data });
+  return data;
 }
 
-/** Rollouts del proyecto, de más nuevo a más viejo (se miran como mucho 20). */
-function rolloutsFor(root: string): string[] {
-  // shortcut: sólo se lee la cabecera (64 KB); un session_meta mayor no casaría.
-  const out: string[] = [];
-  for (const file of recentRollouts()) {
-    const meta = parseLine<RolloutLine>(firstLine(file));
-    const cwd = meta?.type === "session_meta" ? meta.payload?.cwd : undefined;
-    if (typeof cwd === "string" && isSamePath(cwd, root)) {
-      out.push(file);
+/* -------------------------------- actividad ------------------------------- */
+
+export interface CodexActivity {
+  agent: string;
+  streaming: boolean;
+}
+
+function activityOf(rollouts: Rollout[]): CodexActivity[] {
+  const live = new Map<string, boolean>();
+  for (const rollout of rollouts) {
+    const age = Date.now() - rollout.at;
+    const agent = rollout.head.root ? "CODEX" : rollout.head.agent;
+    if (age >= ACTIVE_WINDOW_MS || !agent || rollout.file.endsWith(".zst")) {
+      continue;
+    }
+    if (rolloutData(rollout).open) {
+      live.set(agent, (live.get(agent) ?? false) || age <= STREAMING_WINDOW_MS);
     }
   }
-  return out;
+  return [...live].map(([agent, streaming]) => ({ agent, streaming }));
 }
 
-/** Título del hilo: Codex lo guarda aparte, en `session_index.jsonl`. */
+/** Agentes en marcha ahora mismo: la sesión principal (`CODEX`) y los subagentes lanzados. */
+export function codexActivity(projectRoot: string | undefined): CodexActivity[] {
+  return activityOf(projectRollouts(projectRoot));
+}
+
+/* -------------------------------- contexto -------------------------------- */
+
+let contextCache: { key: string; info: ContextWindowInfo } | undefined;
+
+/** Título del hilo: Codex lo guarda aparte, en `session_index.jsonl` (solo se añade). */
 function threadTitle(id: string): string | undefined {
   if (!id) {
     return undefined;
   }
-  let text: string;
-  try {
-    text = readFileSync(path.join(codexHome(), "session_index.jsonl"), "utf8");
-  } catch {
-    return undefined;
-  }
-  for (const line of text.split("\n")) {
+  let title: string | undefined;
+  for (const line of readText(path.join(codexHome(), "session_index.jsonl")).split("\n")) {
     if (!line.includes(id)) {
       continue;
     }
     const item = parseLine<{ id?: unknown; thread_name?: unknown }>(line);
     if (item?.id === id && typeof item.thread_name === "string" && item.thread_name.trim()) {
-      return item.thread_name.trim();
+      title = item.thread_name.trim();
     }
   }
-  return undefined;
+  return title;
 }
 
 function noSession(scannedAt: number): ContextWindowInfo {
@@ -294,100 +619,65 @@ function noSession(scannedAt: number): ContextWindowInfo {
   };
 }
 
-/** Firma de caché de un fichero: ruta + fecha + tamaño. */
+/** Firma de caché de un fichero: fecha + tamaño. */
 function fileSignature(file: string): string {
   try {
     const st = statSync(file);
-    return `${file}:${st.mtimeMs}:${st.size}`;
+    return `${st.mtimeMs}:${st.size}`;
   } catch {
-    return `${file}:0:0`;
+    return "0:0";
   }
 }
 
-/** Último uso medido del rollout; `undefined` si no hay ninguno. */
-function readContext(file: string, scannedAt: number): ContextWindowInfo | undefined {
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    return undefined;
-  }
-  let sessionId = "";
-  let model = "";
-  let used = 0;
-  let limit = 0;
-  for (const line of text.split("\n")) {
-    // Los tres tipos que importan; el resto del rollout (mensajes, tools) no se parsea.
-    if (
-      !line.includes('"session_meta"') &&
-      !line.includes('"turn_context"') &&
-      !line.includes('"token_count"')
-    ) {
-      continue;
-    }
-    const item = parseLine<RolloutLine>(line);
-    const payload = item?.payload;
-    if (item?.type === "session_meta") {
-      if (typeof payload?.session_id === "string") {
-        sessionId = payload.session_id;
-      }
-      continue;
-    }
-    if (item?.type === "turn_context") {
-      if (typeof payload?.model === "string" && payload.model.trim()) {
-        model = payload.model.trim();
-      }
-      continue;
-    }
-    if (item?.type === "event_msg" && payload?.type === "token_count") {
-      const info = payload.info as
-        | { last_token_usage?: { total_tokens?: unknown }; model_context_window?: unknown }
-        | null
-        | undefined;
-      // `info: null` sólo refresca los rate limits: no borra la última medición.
-      if (!info) {
-        continue;
-      }
-      // Tras compactar, `used` no cambia hasta el siguiente `token_count` con uso.
-      used = num(info.last_token_usage?.total_tokens);
-      limit = num(info.model_context_window) || limit;
-    }
-  }
-  if (used <= 0) {
-    return undefined;
-  }
-  return {
-    ok: true,
-    sessionId: sessionId || undefined,
-    title: threadTitle(sessionId),
-    agent: "codex",
-    model: model || undefined,
-    used,
-    limit,
-    slices: [{ key: "conversation", label: "Conversación", tokens: used, estimated: false }],
-    scannedAt,
-  };
+/** Partes estimadas (chars/4) que suman `used`; lo no atribuido cae en «Sistema». */
+function contextSlices(chars: Chars, used: number): ContextWindowInfo["slices"] {
+  const parts = [chars.memory, chars.user, chars.assistant, chars.toolUse, chars.toolResult].map(
+    (n) => Math.round(n / 4)
+  );
+  const rest = used - parts.reduce((a, b) => a + b, 0);
+  const [system, memory, user, assistant, toolUse, toolResult] =
+    rest >= chars.system / 4
+      ? [rest, ...parts]
+      : apportion([Math.round(chars.system / 4), ...parts], used);
+  return [
+    { key: "core/system", label: "Sistema", tokens: system, estimated: true },
+    { key: "core/memory", label: "Archivos de memoria", tokens: memory, estimated: true },
+    { key: "user", label: "Usuario", tokens: user, estimated: true },
+    { key: "assistant", label: "Asistente", tokens: assistant, estimated: true },
+    { key: "tool_use", label: "Llamadas a herramientas", tokens: toolUse, estimated: true },
+    { key: "tool_result", label: "Resultados de herramientas", tokens: toolResult, estimated: true },
+  ].filter((slice) => slice.tokens > 0);
+}
+
+/** La sesión en curso: el rollout raíz con medición escrito más recientemente. */
+function measuredSession(rollouts: Rollout[]): Rollout | undefined {
+  return rollouts.find((r) => r.head.root && rolloutData(r).used > 0);
 }
 
 /** Contexto de la sesión más reciente del proyecto con medición; cacheado por firmas. */
 export function codexContext(projectRoot: string | undefined): ContextWindowInfo {
   const scannedAt = Date.now();
-  const files = projectRoot ? rolloutsFor(projectRoot) : [];
-  if (files.length === 0) {
+  const current = measuredSession(projectRollouts(projectRoot));
+  if (!current) {
     return noSession(scannedAt);
   }
-  const key = files.map(fileSignature).join("|");
+  const index = fileSignature(path.join(codexHome(), "session_index.jsonl"));
+  const key = `${current.file}:${current.sig}|${index}`;
   if (contextCache?.key === key) {
     return contextCache.info;
   }
-  let info = noSession(scannedAt);
-  for (const file of files) {
-    const measured = readContext(file, scannedAt);
-    if (measured) {
-      info = measured;
-      break;
-    }
-  }
+  const { used, limit, model, chars } = rolloutData(current);
+  const info: ContextWindowInfo = {
+    ok: true,
+    sessionId: current.head.id || undefined,
+    title: threadTitle(current.head.id),
+    agent: "codex",
+    model: model || undefined,
+    used,
+    limit,
+    slices: contextSlices(chars, used),
+    scannedAt,
+  };
   contextCache = { key, info };
   return info;
 }
@@ -395,81 +685,53 @@ export function codexContext(projectRoot: string | undefined): ContextWindowInfo
 /* --------------------------------- tokens --------------------------------- */
 
 export interface CodexTokens {
-  /** Suma del último uso medido de cada rollout del proyecto. */
+  /** Suma del último uso medido de cada rollout del proyecto, subhilos incluidos. */
   total: number;
-  /** Último uso medido del rollout más reciente: la sesión en curso. */
+  /** Último uso medido de la sesión raíz en curso. */
   session: number;
+  /** Último uso del subhilo más reciente de cada rol en la sesión en curso. */
+  byAgent: Map<string, number>;
 }
 
-/** Tokens por rollout, cacheados por firma: un fichero solo se relee si cambió. */
-const rolloutTokensCache = new Map<string, { sig: string; tokens: number }>();
-
-/** Último `last_token_usage.total_tokens` del rollout; 0 si no tiene medición. */
-function rolloutTokens(file: string): number {
-  const sig = fileSignature(file);
-  const hit = rolloutTokensCache.get(file);
-  if (hit && hit.sig === sig) {
-    return hit.tokens;
-  }
-  let text = "";
-  try {
-    text = readFileSync(file, "utf8");
-  } catch {
-    // Rollout borrado o ilegible: se queda a 0.
-  }
-  let tokens = 0;
-  for (const line of text.split("\n")) {
-    if (!line.includes('"token_count"')) {
-      continue;
-    }
-    const payload = parseLine<RolloutLine>(line)?.payload;
-    if (payload?.type !== "token_count") {
-      continue;
-    }
-    const info = payload.info as
-      | { last_token_usage?: { total_tokens?: unknown } }
-      | null
-      | undefined;
-    // `info: null` sólo refresca los rate limits: no borra la última medición.
-    if (!info) {
-      continue;
-    }
-    tokens = num(info.last_token_usage?.total_tokens);
-  }
-  if (rolloutTokensCache.size > 100) {
-    // El tope queda por encima de la ventana de 20 rollouts que se recorre: desalojar la
-    // entrada más vieja nunca obliga a releer un fichero de la pasada.
-    const oldest = rolloutTokensCache.keys().next().value;
-    if (oldest !== undefined) {
-      rolloutTokensCache.delete(oldest);
+function tokensOf(rollouts: Rollout[]): CodexTokens {
+  const current = measuredSession(rollouts);
+  const byAgent = new Map<string, number>();
+  let total = 0;
+  for (const rollout of rollouts) {
+    const { used } = rolloutData(rollout);
+    total += used;
+    const { agent, session, parent } = rollout.head;
+    const id = current?.head.id;
+    if (agent && id && (session === id || parent === id) && !byAgent.has(agent)) {
+      byAgent.set(agent, used);
     }
   }
-  rolloutTokensCache.set(file, { sig, tokens });
-  return tokens;
+  return { total, session: current ? rolloutData(current).used : 0, byAgent };
 }
 
 /**
- * Tokens del proyecto de Codex: el histórico de sus rollouts y el de la sesión en curso.
- * shortcut: solo mira los 20 rollouts más recientes (ver recentRollouts).
+ * Tokens del proyecto de Codex.
+ * ponytail: solo mira los 200 rollouts más recientes (MAX_ROLLOUTS).
  */
 export function codexTokens(projectRoot: string | undefined): CodexTokens {
-  let total = 0;
-  for (const file of projectRoot ? rolloutsFor(projectRoot) : []) {
-    total += rolloutTokens(file);
-  }
-  return { total, session: codexContext(projectRoot).used };
+  return tokensOf(projectRollouts(projectRoot));
 }
 
 /* -------------------------------- escritura ------------------------------- */
 
-/** Lee, aplica y escribe solo si el texto cambia. Un config ausente se trata como vacío. */
-async function editConfig(apply: (text: string) => string): Promise<void> {
-  const file = codexConfigFile();
+/** Lee, aplica y escribe solo si el texto cambia. Un fichero ausente se trata como vacío. */
+async function editConfig(
+  apply: (text: string) => string,
+  file: string = codexConfigFile()
+): Promise<void> {
   let text = "";
   try {
     text = await fs.readFile(file, "utf8");
-  } catch {
-    // Sin config.toml: se parte de vacío y lo que decida `apply`.
+  } catch (err) {
+    // Solo «no existe» parte de vacío: con otro error se machacaría el fichero.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
   }
   const next = apply(text);
   if (next !== text) {
@@ -477,14 +739,13 @@ async function editConfig(apply: (text: string) => string): Promise<void> {
   }
 }
 
+/** `file` es el config.toml que declara el elemento (global o de proyecto). */
 export async function setCodexItem(
-  kind: "mcp" | "skill" | "plugin",
+  kind: "mcp" | "plugin",
   name: string,
-  on: boolean
+  on: boolean,
+  file?: string
 ): Promise<void> {
-  if (kind === "skill") {
-    throw new Error("Codex no permite activar ni desactivar skills desde la configuración.");
-  }
   const table = kind === "mcp" ? ["mcp_servers", name] : ["plugins", name];
   await editConfig((text) => {
     if (!findTable(text, table)) {
@@ -495,9 +756,70 @@ export async function setCodexItem(
       );
     }
     return setValue(text, table, "enabled", on);
-  });
+  }, file);
 }
 
 export async function setCodexAutoAccept(on: boolean): Promise<void> {
   await editConfig((text) => setValue(text, [], "approval_policy", on ? "never" : "on-request"));
+}
+
+/* ---------------------------- modelos y agentes --------------------------- */
+
+/** `model` del preámbulo de config.toml; "" si no hay. */
+export function codexMainModel(): string {
+  return getValue(readText(codexConfigFile()), [], "model")?.trim() ?? "";
+}
+
+export async function setCodexMainModel(model: string): Promise<void> {
+  await editConfig((text) => setValue(text, [], "model", model.trim() || undefined));
+}
+
+export async function setCodexAgentModel(file: string, model: string): Promise<void> {
+  // En config.toml, `model` es el de la sesión principal, no el de un agente antiguo.
+  if (isSamePath(file, codexConfigFile()) || !existsSync(file)) {
+    throw new Error("Ese agente no tiene fichero TOML propio.");
+  }
+  await editConfig((text) => setValue(text, [], "model", model.trim() || undefined), file);
+}
+
+export function codexAgentFile(
+  scope: "project" | "global",
+  name: string,
+  projectRoot: string | undefined
+): string {
+  if (scope === "project" && !projectRoot) {
+    throw new Error("No hay un proyecto abierto.");
+  }
+  const base = scope === "project" ? path.join(projectRoot!, ".codex") : codexHome();
+  return path.join(base, "agents", `${name}.toml`);
+}
+
+export async function createCodexAgent(
+  scope: "project" | "global",
+  name: string,
+  projectRoot: string | undefined
+): Promise<string> {
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(name)) {
+    throw new Error("Usa minúsculas, dígitos, guion y guion bajo (sin espacios ni puntos).");
+  }
+  const file = codexAgentFile(scope, name, projectRoot);
+  const taken = [
+    ...readAgentFiles(path.dirname(file), scope),
+    ...(scope === "global" ? readConfigAgents(readText(codexConfigFile()), "") : []),
+  ];
+  if (existsSync(file) || taken.some((a) => a.name === name)) {
+    throw new Error(`Ya existe un agente "${name}" en ese scope.`);
+  }
+  await writeAtomic(
+    file,
+    [
+      `name = "${name}"`,
+      'description = "Describe cuándo debe usarse este agente."',
+      'developer_instructions = """',
+      `Eres el agente ${name}. Describe aquí su cometido, sus límites y qué debe entregar.`,
+      '"""',
+      "",
+    ].join("\n")
+  );
+  return file;
 }

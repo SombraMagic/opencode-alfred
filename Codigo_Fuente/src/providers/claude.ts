@@ -526,7 +526,7 @@ function blockChars(content: unknown, role: string | undefined): MsgChars {
 }
 
 /** Reparte `total` (entero) en proporción a `weights` por resto mayor: la suma es exactamente `total`. */
-function apportion(weights: number[], total: number): number[] {
+export function apportion(weights: number[], total: number): number[] {
   const sum = weights.reduce((a, b) => a + b, 0);
   if (total <= 0 || sum <= 0) {
     return weights.map(() => 0);

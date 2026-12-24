@@ -1,4 +1,4 @@
-/* ALFRED // SESIONES — proyectos de opencode o Claude y sus sesiones, en una pestaña central.
+/* ALFRED // SESIONES — proyectos de opencode, Claude o Codex y sus sesiones, en una pestaña central.
    El host manda `{ type: "sessions", groups, current?, error? }` y este script solo pinta: no
    sondea. Arriba, un desplegable con los proyectos; debajo, las sesiones del elegido tal como
    llegan (la más nueva arriba). Al abrir el panel manda el proyecto abierto en VS Code
@@ -27,7 +27,7 @@
   }
 
   /* ── Piezas ─────────────────────────────────────────────────────────────────
-     Todo texto ajeno (títulos y rutas vienen de las bases de opencode o de Claude) va por
+     Todo texto ajeno (títulos y rutas vienen del agente de sesión) va por
      `textContent`: nada de HTML con datos. */
 
   // Grupo sin `name` conocido: el último tramo de la ruta, que es lo que se reconoce.

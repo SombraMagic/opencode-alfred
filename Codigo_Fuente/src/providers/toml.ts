@@ -2,7 +2,7 @@
  * Editor quirúrgico de `config.toml` de Codex: localiza tablas por ruta, lee una
  * clave y sustituye/inserta/quita esa clave sin reescribir el resto del fichero.
  * No es un parser TOML: solo entiende cabeceras, claves de primer nivel y valores
- * de una sola línea.
+ * de una sola línea. El interior de las cadenas multilínea (`"""`, ''') se salta.
  */
 
 export type TomlValue = string | boolean | number;
@@ -12,6 +12,8 @@ export type TomlPath = string[];
 
 interface Line {
   text: string;
+  /** Lo que se interpreta: "" si la línea empieza dentro de una cadena multilínea. */
+  code: string;
   /** "\n", "\r\n", "\r" o "" si es la última línea sin salto. */
   eol: string;
 }
@@ -34,16 +36,41 @@ const KEY_LINE = /^(\s*)("(?:[^"\\]|\\.)*"|'(?:[^']*)'|[A-Za-z0-9_-]+)\s*=\s*(.*
 function splitLines(text: string): Line[] {
   const lines: Line[] = [];
   let i = 0;
+  let open = "";
   while (i < text.length) {
     let j = i;
     while (j < text.length && text[j] !== "\n" && text[j] !== "\r") {
       j++;
     }
     const eol = text.startsWith("\r\n", j) ? "\r\n" : j < text.length ? text[j] : "";
-    lines.push({ text: text.slice(i, j), eol });
+    const raw = text.slice(i, j);
+    lines.push({ text: raw, code: open ? "" : raw, eol });
+    open = openAfter(raw, open);
     i = j + eol.length;
   }
   return lines;
+}
+
+/** Delimitador multilínea que sigue abierto al acabar la línea; "" si ninguno. */
+function openAfter(text: string, open: string): string {
+  let quote = open;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (quote[0] === '"' && ch === "\\") {
+        i++;
+      } else if (text.startsWith(quote, i)) {
+        i += quote.length - 1;
+        quote = "";
+      }
+    } else if (ch === "#") {
+      break;
+    } else if (ch === '"' || ch === "'") {
+      quote = text.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+      i += quote.length - 1;
+    }
+  }
+  return quote.length === 3 ? quote : "";
 }
 
 function joinLines(lines: Line[]): string {
@@ -157,7 +184,8 @@ function unquote(raw: string): string {
 }
 
 function stringLiteral(value: string): string {
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  // Los escapes de JSON valen en una cadena básica de TOML; solo falta DEL.
+  return JSON.stringify(value).replace(/\x7f/g, "\\u007f");
 }
 
 function serializeValue(value: TomlValue): string {
@@ -177,7 +205,7 @@ function formatHeader(path: TomlPath): string {
 
 /** Índice de la primera cabecera: donde acaba el preamble. */
 function preambleEnd(lines: Line[]): number {
-  const at = lines.findIndex((line) => parseHeader(line.text) !== undefined);
+  const at = lines.findIndex((line) => parseHeader(line.code) !== undefined);
   return at < 0 ? lines.length : at;
 }
 
@@ -202,7 +230,7 @@ export function findTable(text: string, path: TomlPath): { start: number; end: n
   if (path.length === 0) {
     return lines.length > 0 ? { start: 0, end: preambleEnd(lines) } : undefined;
   }
-  const headers = lines.map((line) => parseHeader(line.text));
+  const headers = lines.map((line) => parseHeader(line.code));
   for (let start = 0; start < lines.length; start++) {
     const header = headers[start];
     if (!header || !samePath(header.path, path)) {
@@ -221,7 +249,7 @@ export function findTable(text: string, path: TomlPath): { start: number; end: n
 export function listTables(text: string, prefix: TomlPath): string[] {
   const names: string[] = [];
   for (const line of splitLines(text)) {
-    const header = parseHeader(line.text);
+    const header = parseHeader(line.code);
     if (!header) {
       continue;
     }
@@ -250,7 +278,7 @@ export function getValue(text: string, path: TomlPath, key: string): string | un
   const lines = splitLines(text);
   const first = path.length === 0 ? 0 : table.start + 1;
   for (let i = first; i < table.end; i++) {
-    const line = parseKeyLine(lines[i].text);
+    const line = parseKeyLine(lines[i].code);
     if (line && line.key === key) {
       return unquote(stripComment(line.rest).trim());
     }
@@ -287,7 +315,7 @@ export function setValue(
   const first = path.length === 0 ? 0 : table.start + 1;
   let index = -1;
   for (let i = first; i < table.end; i++) {
-    const line = parseKeyLine(lines[i].text);
+    const line = parseKeyLine(lines[i].code);
     if (line && line.key === key) {
       index = i;
       break;
@@ -310,7 +338,8 @@ export function setValue(
     if (at > 0 && !lines[at - 1].eol) {
       lines[at - 1].eol = eol;
     }
-    lines.splice(at, 0, { text: `${key} = ${literal}`, eol });
+    const added = `${key} = ${literal}`;
+    lines.splice(at, 0, { text: added, code: added, eol });
     return joinLines(lines);
   }
 

@@ -27,7 +27,7 @@
     unattributed: "--amber",
   };
 
-  // Qué es cada slice de Claude (tooltip de la leyenda). Sin cifras.
+  // Qué es cada slice de Claude y de Codex (tooltip de la leyenda). Sin cifras.
   const KEY_HELP = {
     "core/system": "Sistema: prompt y herramientas internas del CLI, esquemas MCP y agentes o skills de plugins (no se cuentan aparte)",
     "core/memory": "Archivos de memoria: CLAUDE.md y lo que importan, estimado chars/4 con el estado actual de los ficheros",
@@ -37,6 +37,17 @@
     assistant: "Asistente: las respuestas de Claude, sin las llamadas a herramientas",
     tool_use: "Llamadas a herramientas: lo que Claude envía al invocar herramientas",
     tool_result: "Resultados de herramientas: lo que devuelven a la conversación",
+  };
+  // Agentes que miden el contexto por partes: sus tooltips. Codex no manda agents ni skills.
+  const AYUDA = {
+    claude: KEY_HELP,
+    codex: {
+      ...KEY_HELP,
+      "core/system": "Sistema: prompt y herramientas internas del CLI y esquemas MCP (no se cuentan aparte)",
+      "core/memory": "Archivos de memoria: AGENTS.md (global y del proyecto), estimado chars/4",
+      assistant: "Asistente: las respuestas de Codex, sin las llamadas a herramientas",
+      tool_use: "Llamadas a herramientas: lo que Codex envía al invocar herramientas",
+    },
   };
   const FALLBACK = "--text-soft";
 
@@ -55,8 +66,9 @@
     const slices = Array.isArray(info.slices) ? info.slices : [];
     const used = Number(info.used) || 0;
     const limit = Number(info.limit) || 0;
-    // Con Claude solo salen los slices con tokens; los demás agentes se pintan como llegan.
-    const visibles = info.agent === "claude" ? slices.filter((s) => Number(s && s.tokens) > 0) : slices;
+    // Con Claude y Codex solo salen los slices con tokens; opencode se pinta como llega.
+    const ayuda = Object.hasOwn(AYUDA, info.agent) ? AYUDA[info.agent] : null;
+    const visibles = ayuda ? slices.filter((s) => Number(s && s.tokens) > 0) : slices;
     const groups = visibles.map((s) => {
       const key = String((s && s.key) || "");
       return {
@@ -64,7 +76,7 @@
         label: String((s && s.label) || key || "Otros"),
         tokens: Number(s && s.tokens) || 0,
         estimated: !!(s && s.estimated),
-        help: Object.hasOwn(KEY_HELP, key) ? KEY_HELP[key] : "",
+        help: ayuda && Object.hasOwn(ayuda, key) ? ayuda[key] : "",
         color: Object.hasOwn(KEY_COLOR, key) ? KEY_COLOR[key] : FALLBACK,
       };
     });
@@ -148,7 +160,7 @@
       const frag = document.createDocumentFragment();
       groups.forEach((g) => {
         const li = document.createElement("li");
-        li.title = (g.help && info && info.agent === "claude" ? g.help + "\n" : "") + textoTokens(g);
+        li.title = (g.help ? g.help + "\n" : "") + textoTokens(g);
 
         const sw = document.createElement("span");
         sw.className = "sw" + (g.color ? "" : " libre");
@@ -163,7 +175,7 @@
         if (g.estimated) {
           const mark = document.createElement("abbr");
           mark.title =
-            info && info.agent === "claude"
+            info && Object.hasOwn(AYUDA, info.agent)
               ? "Estimado a partir del texto de la sesión (chars/4)"
               : "Estimado a partir del texto guardado por opencode";
           mark.textContent = "~";

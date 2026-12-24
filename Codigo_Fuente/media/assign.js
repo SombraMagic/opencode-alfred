@@ -40,22 +40,28 @@
 
   const SCOPE = { project: "PROY", global: "GLOBAL", builtin: "INTEGRADO" };
 
-  // Rótulo y ayuda de opencode, los del HTML: Claude los cambia y opencode los recupera.
+  // Rótulo y ayuda de opencode, los del HTML: Claude y Codex los cambian y opencode los recupera.
   const KICKER = el.kicker.textContent;
   const HINT = el.hint.textContent;
-  const HINT_CLAUDE =
-    "Arrastra un agente hasta un modelo para conectarlo. La × quita el modelo: el subagente " +
-    "hereda el de la sesión y CLAUDE vuelve al de por defecto.";
+  // Modos sin FAVORITOS: su ayuda. El que no esté aquí es opencode.
+  const HINTS = {
+    claude:
+      "Arrastra un agente hasta un modelo para conectarlo. La × quita el modelo: el subagente " +
+      "hereda el de la sesión y CLAUDE vuelve al de por defecto.",
+    codex:
+      "Arrastra un agente hasta un modelo para conectarlo. La × quita el modelo: el subagente " +
+      "hereda el de la sesión y CODEX vuelve al modelo por defecto. Vale para las sesiones nuevas.",
+  };
 
   // El buscador es HTML estático: su valor no se reconstruye al repintar.
   let query = "";
   // Conectores apagados del filtro; se restauran de la vista guardada al arrancar.
   const off = new Set();
-  // Modo del último assign (`opencode` | `claude`). Solo el primero de cada modo siembra
+  // Modo del último assign (`opencode` | `claude` | `codex`). Solo el primero de cada modo siembra
   // query/off: los siguientes son repintados de la extensión.
   let mode = "";
-  // Con Claude no hay FAVORITOS ni CONFIGURACIONES: el agente se suelta sobre MODELOS.
-  let claude = false;
+  // Con Claude y Codex no hay FAVORITOS ni CONFIGURACIONES: el agente se suelta sobre MODELOS.
+  let directo = false;
   let saveTimer = 0;
   let lastData = null;
   let lastKey = "";
@@ -71,7 +77,7 @@
   let sel = null;
   let agentEls = new Map();
   let favEls = new Map();
-  // Tarjetas de MODELOS por id: solo con Claude, donde son el destino de los cables.
+  // Tarjetas de MODELOS por id: solo en modo directo, donde son el destino de los cables.
   let modelEls = new Map();
   let raf = 0;
 
@@ -91,9 +97,9 @@
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = 0;
-      // Con Claude el filtro vive solo en memoria. Se mira al disparar: si Claude llegó con la
-      // escritura pendiente, la vista guardada de opencode no se pisa con la suya.
-      if (claude) return;
+      // En modo directo el filtro vive solo en memoria. Se mira al disparar: si ese modo llegó con
+      // la escritura pendiente, la vista guardada de opencode no se pisa con la suya.
+      if (directo) return;
       post({ type: "persistView", search: el.search.value, disabledProviders: [...off] });
     }, 300);
   }
@@ -282,7 +288,7 @@
     drag = payload;
     event.dataTransfer.setData("text/plain", JSON.stringify(payload));
     event.dataTransfer.effectAllowed = "link";
-    // Un agente a la caza de destino: todos los favoritos (con Claude, los modelos) se marcan.
+    // Un agente a la caza de destino: todos los favoritos (en modo directo, los modelos) se marcan.
     if (payload.kind === "agent") markTargets(true);
   }
 
@@ -292,7 +298,7 @@
   }
 
   function markTargets(on) {
-    for (const card of (claude ? el.models : el.favorites).children) {
+    for (const card of (directo ? el.models : el.favorites).children) {
       card.classList.toggle("target", on);
     }
   }
@@ -736,7 +742,7 @@
     for (const model of matches) {
       const isFav = favIds.has(model.id);
       const card = node("div", "card model-card" + (isFav ? " is-fav" : ""));
-      card.draggable = !claude;
+      card.draggable = !directo;
       card.title = model.id;
 
       const line = node("div", "card-line");
@@ -768,7 +774,7 @@
 
       if (model.hint) card.appendChild(node("div", "card-detail", model.hint));
 
-      if (claude) {
+      if (directo) {
         // Sin favoritos, la tarjeta de MODELOS es el destino: no se arrastra, recibe agentes
         // y el clic resalta sus cables.
         if (sel && sel.kind === "modelo" && sel.id === model.id) card.classList.add("sel");
@@ -836,7 +842,7 @@
   window.addEventListener("dragend", endDrag);
 
   // ── Selección ───────────────────────────────────────────
-  // Clic en un agente o en un favorito (con Claude, un modelo): resalta el cable que los une.
+  // Clic en un agente o en un favorito (en modo directo, un modelo): resalta el cable que los une.
   // Clic en lo ya seleccionado: deselecciona.
   function toggleSel(kind, id) {
     sel = sel && sel.kind === kind && sel.id === id ? null : { kind, id };
@@ -847,7 +853,7 @@
   function markSel() {
     for (const [key, card] of agentEls)
       card.classList.toggle("sel", !!sel && sel.kind === "agente" && sel.id === key);
-    // Solo uno de los dos mapas tiene tarjetas: favoritos con opencode, modelos con Claude.
+    // Solo uno de los dos mapas tiene tarjetas: favoritos con opencode, modelos en modo directo.
     for (const [id, card] of [...favEls, ...modelEls])
       card.classList.toggle("sel", !!sel && sel.kind === "modelo" && sel.id === id);
   }
@@ -867,13 +873,13 @@
     const box = svg.getBoundingClientRect();
     svg.textContent = "";
     if (!lastData || box.width < 1 || box.height < 1) return;
-    // El cable acaba en el favorito; con Claude, en la tarjeta de MODELOS. Un modelo que el
+    // El cable acaba en el favorito; en modo directo, en la tarjeta de MODELOS. Un modelo que el
     // buscador o un chip esconden no tiene tarjeta, así que tampoco cable.
-    const targets = claude ? modelEls : favEls;
-    const column = claude ? el.models : el.favorites;
+    const targets = directo ? modelEls : favEls;
+    const column = directo ? el.models : el.favorites;
 
     for (const agent of lastData.agents || []) {
-      if (!agent.model || (!claude && !favIds.has(agent.model))) continue;
+      if (!agent.model || (!directo && !favIds.has(agent.model))) continue;
       const key = agentKey(agent);
       const from = agentEls.get(key);
       const to = targets.get(agent.model);
@@ -915,11 +921,11 @@
   function renderAssign(data) {
     if (!data) return;
     // Sin `kind`, opencode: el tablero de siempre.
-    const kind = data.kind === "claude" ? "claude" : "opencode";
+    const kind = Object.hasOwn(HINTS, data.kind) ? data.kind : "opencode";
     // Cambiar de modo es como abrir el tablero: el buscador y los chips se siembran otra vez.
     if (kind !== mode) {
       mode = kind;
-      claude = kind === "claude";
+      directo = kind !== "opencode";
       // El filtro compara en minúsculas; el buscador conserva lo que escribió el usuario.
       query = (data.search || "").trim().toLowerCase();
       el.search.value = data.search || "";
@@ -931,12 +937,12 @@
     const models = data.models || [];
     // El host ya no filtra los grupos por catálogo: los ids muertos se quedan fuera de las cuentas.
     catalogIds = new Set(models.map((m) => m.id));
-    // Con Claude no hay grupos ni configuraciones: ni se siembran ni se pintan pestañas.
+    // En modo directo no hay grupos ni configuraciones: ni se siembran ni se pintan pestañas.
     let groups = [];
     let active = 0;
     let profiles = [];
     let activeProfile = 0;
-    if (!claude) {
+    if (!directo) {
       // El host garantiza al menos un grupo; si llega vacío, se pinta uno vacío igualmente.
       groups =
         Array.isArray(data.favoriteGroups) && data.favoriteGroups.length > 0
@@ -970,22 +976,22 @@
     lastKey = key;
 
     // Cada repintado aplica el modo que llega: el mismo webview puede recibir el otro.
-    el.root.classList.toggle("claude", claude);
-    el.kicker.textContent = claude ? KICKER + " · CLAUDE" : KICKER;
-    el.hint.textContent = claude ? HINT_CLAUDE : HINT;
+    el.root.classList.toggle("directo", directo);
+    el.kicker.textContent = directo ? KICKER + " · " + kind.toUpperCase() : KICKER;
+    el.hint.textContent = directo ? HINTS[kind] : HINT;
 
     groupBar.tabs = groups;
     groupBar.active = active;
     profileBar.tabs = profiles;
     profileBar.active = activeProfile;
-    favIds = new Set(claude ? [] : groups[active].ids || []);
+    favIds = new Set(directo ? [] : groups[active].ids || []);
 
     // Tras crear, se salta a la pestaña nueva: la que no estaba antes en la barra.
     jumpToNew(groupBar);
 
     renderProviders(models);
     renderAgents(agents, models);
-    if (claude) {
+    if (directo) {
       // Columnas ocultas y vacías: ni pestañas ni favoritos de un opencode anterior.
       el.profiles.textContent = "";
       el.groups.textContent = "";

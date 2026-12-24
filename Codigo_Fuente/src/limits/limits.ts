@@ -4,6 +4,7 @@ import { parse as parseJsonc } from "jsonc-parser";
 import type { OpencodeApi } from "../agents/connectors";
 import { configFileCandidates, globalOpencodeDir, opencodeAuthPath, opencodeDataDir } from "../agents/paths";
 import { claudeHome } from "../providers/claude";
+import { codexCall } from "../providers/codexServer";
 import { listDbFiles, openSqliteReadOnly } from "../stats/opencodeStats";
 
 export type LimitWindow = {
@@ -51,6 +52,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   anthropic: "Anthropic",
   "github-copilot": "GitHub Copilot",
   claude: "Claude",
+  codex: "Codex",
 };
 
 const resultCache = new Map<string, { at: number; value: ProviderLimits }>();
@@ -805,6 +807,82 @@ async function claudeLimits(at: number): Promise<ProviderLimits> {
   return parseClaudeUsage(res.body, claudePlan(oauth), at);
 }
 
+// ── Codex (app-server oficial) ──────────────────────────────────────────────
+
+/** Rótulo de una ventana por su duración, con los mismos que Claude. */
+function codexWindowLabel(mins: number | undefined): string {
+  if (mins === 300) {
+    return CLAUDE_LABELS.session;
+  }
+  if (mins === 10080) {
+    return CLAUDE_LABELS.weekly_all;
+  }
+  if (mins === undefined || mins <= 0) {
+    return "Límite";
+  }
+  return mins % 1440 === 0 ? `${mins / 1440} d` : `${Math.round(mins / 60)} h`;
+}
+
+/** Respuesta de `account/rateLimits/read`. */
+export function parseCodexRateLimits(body: unknown, updatedAt: number): ProviderLimits {
+  type Window = { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown } | null;
+  type Bucket = { limitName?: unknown; planType?: unknown; primary?: Window; secondary?: Window } | null;
+  const obj = (body ?? {}) as { rateLimits?: Bucket; rateLimitsByLimitId?: Record<string, Bucket> | null };
+  let buckets = Object.entries(obj.rateLimitsByLimitId ?? {});
+  if (buckets.length === 0) {
+    buckets = [["codex", obj.rateLimits ?? null]];
+  }
+  const windows: LimitWindow[] = [];
+  let plan: string | undefined;
+  for (const [limitId, bucket] of buckets) {
+    if (typeof bucket?.planType === "string" && bucket.planType && bucket.planType !== "unknown") {
+      plan ??= bucket.planType[0].toUpperCase() + bucket.planType.slice(1);
+    }
+    const name = typeof bucket?.limitName === "string" && bucket.limitName ? bucket.limitName : limitId;
+    const suffix = limitId === "codex" ? "" : ` · ${name}`;
+    for (const slot of ["primary", "secondary"] as const) {
+      const raw = bucket?.[slot];
+      const percent = finiteNumber(raw?.usedPercent);
+      if (percent === undefined) {
+        continue;
+      }
+      const resetsAt = toEpochMs(raw?.resetsAt);
+      windows.push({
+        id: `${limitId}-${slot}`,
+        label: codexWindowLabel(finiteNumber(raw?.windowDurationMins)) + suffix,
+        used: Math.max(0, Math.min(100, percent)),
+        limit: 100,
+        unit: "porcentaje",
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
+      });
+    }
+  }
+  if (windows.length === 0) {
+    return errorLimits("codex", "Codex no ha devuelto ningún límite de uso para esta cuenta.", updatedAt);
+  }
+  return {
+    id: "codex",
+    name: nameOf("codex"),
+    ...(plan ? { plan } : {}),
+    status: "ok",
+    windows,
+    updatedAt,
+  };
+}
+
+/** Límites del plan de Codex. El token lo gestiona Codex: Alfred no lo lee. */
+async function codexLimits(at: number): Promise<ProviderLimits> {
+  try {
+    return parseCodexRateLimits(await codexCall("account/rateLimits/read"), at);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/auth|log ?in|logged|401|unauthorized/i.test(msg)) {
+      throw new Error("Sin sesión de Codex en este equipo: inicia sesión con codex login.");
+    }
+    throw err;
+  }
+}
+
 // ── OpenCode Go (estimación local sobre las BD de opencode, solo lectura) ───
 
 export interface GoCostRow {
@@ -1363,7 +1441,7 @@ async function hasGoConnection(): Promise<boolean> {
 
 /**
  * Proveedores con adaptador de límites: lista blanca de escrituras a `limitsProviders`.
- * `claude` no está a propósito: su tarjeta la pone el agente de sesión, no este ajuste.
+ * `claude` y `codex` no están a propósito: su tarjeta la pone el agente de sesión, no este ajuste.
  */
 export const LIMITS_ADAPTER_IDS = [
   "deepseek",
@@ -1504,6 +1582,8 @@ async function limitsFor(
         return await goLimits(now, plan, api);
       case "claude":
         return await claudeLimits(now);
+      case "codex":
+        return await codexLimits(now);
       default:
         throw new Error(`Sin adaptador de límites para «${id}».`);
     }
