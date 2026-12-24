@@ -6,6 +6,11 @@ Una entrada por versión publicada. El `.vsix` de cada versión está en
 Las versiones 0.8.3 a 0.8.7 y 0.8.9 a 0.8.11 solo subieron el número para reinstalar el `.vsix`
 con VS Code abierto: no son releases y lo que trajeron está reunido en la 0.8.8 y la 0.8.12.
 
+## [0.10.2] - 2026-12-24
+
+- **Seguridad: `mysql2` 3.27.0**. Sustituye a la 3.24.6 y corrige una inyección SQL cuando el servidor MariaDB usa `NO_BACKSLASH_ESCAPES`. Afecta al panel de Bases de datos y al Radar.
+- **Seguridad: literales SQL**. El escapado propio de valores (estructura de tablas, exportación SQL y copia de seguridad) duplica la comilla (`''`) en vez de usar `\'`, así que ese modo del servidor tampoco permite inyección.
+
 ## [0.10.1] - 2026-12-24
 
 - **Explorador FTP**. Conecta por FTP, FTPS y SFTP desde Control. Puedes subir y bajar archivos y carpetas, crear directorios, renombrar y borrar. Para SFTP, acepta la huella del servidor en el panel antes de usar la conexión.

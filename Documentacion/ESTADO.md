@@ -1,10 +1,13 @@
 # Estado del proyecto
 
-Última revisión: 24 de diciembre de 2026 · versión **0.10.1**
+Última revisión: 24 de diciembre de 2026 · versión **0.10.2**
+
+La **0.10.2** (2026-12-24) es de seguridad: `mysql2` 3.27.0 y comilla duplicada en los
+literales SQL propios. El instalable está en `Instalable/opencode-alfred-0.10.2.vsix`.
 
 La **0.10.1** (2026-12-24) incorpora el Explorador FTP, las herramientas `ftp_*` y mejoras en
 Codex para agentes, MCP, sesiones, modelos, contexto y límites. El instalable está en
-`Instalable/opencode-alfred-0.10.1.vsix`.
+`Instalable/opencode-alfred-0.10.1.vsix` (sustituido por la 0.10.2).
 
 La **0.10.0** (2026-12-21) trajo el motor de dictado Parakeet (local), tarjeta Anthropic
 en Límites, estilos «Sangre y acero» y «Noche»; detalle en el [CHANGELOG](CHANGELOG.md). Sin probar Parakeet en
