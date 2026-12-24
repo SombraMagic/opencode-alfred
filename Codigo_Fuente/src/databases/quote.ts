@@ -64,7 +64,8 @@ export function quoteValue(value: string | null): string {
         out += "\\\\";
         break;
       case "'":
-        out += "\\'";
+        // `''` vale con y sin NO_BACKSLASH_ESCAPES; `\'` permitiría cerrar el literal.
+        out += "''";
         break;
       case '"':
         out += '\\"';
