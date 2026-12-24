@@ -14,6 +14,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { catalog, generate as generateComfy, probe } from "../images/comfy";
+import { codexAvailable, generateCodex } from "../images/codex";
 import { generateImage, OPENAI_MODELS } from "../images/openai";
 import {
   checkImageShare,
@@ -55,7 +56,7 @@ const DEFAULT_CFG = 7;
 /** El portapapeles de Windows se prepara con PowerShell; no puede quedarse colgado. */
 const CLIPBOARD_TIMEOUT_MS = 15_000;
 
-export type ImageProvider = "comfyui" | "openai";
+export type ImageProvider = "comfyui" | "openai" | "codex";
 
 /** Lo que el panel recuerda de una generación a la siguiente. */
 export interface ImagePrefs {
@@ -288,7 +289,7 @@ function parseAction(raw: unknown): ImageGenAction | undefined {
     case "openFolder":
       return { type: action.type };
     case "setProvider":
-      return action.provider === "comfyui" || action.provider === "openai"
+      return action.provider === "comfyui" || action.provider === "openai" || action.provider === "codex"
         ? { type: "setProvider", provider: action.provider }
         : undefined;
     case "setServer": {
@@ -372,7 +373,7 @@ function parseAction(raw: unknown): ImageGenAction | undefined {
 /** Ajustes recordados entre sesiones; lo que no valga vuelve al defecto. */
 export function readSettings(context: vscode.ExtensionContext): ImageGenSettings {
   const raw = context.globalState.get<Partial<ImageGenSettings>>(KEY_SETTINGS);
-  const provider = raw?.provider === "openai" ? "openai" : "comfyui";
+  const provider = raw?.provider === "openai" || raw?.provider === "codex" ? raw.provider : "comfyui";
   const url =
     typeof raw?.url === "string" && /^https?:\/\//.test(raw.url)
       ? raw.url
@@ -504,6 +505,10 @@ export class ImageGenPanel {
   private comfyVersion = "";
   private connected = false;
   private busy = false;
+  /** Cancela la generación con Codex en curso (al cerrar el panel). */
+  private abort?: AbortController;
+  /** ¿Responde `codex --version`? Se mide al elegir Codex, no en cada repintado. */
+  private codexOk?: boolean;
   /** Hay una generación en cola o en marcha: un segundo clic no encola otra. */
   private pendingGenerate = false;
   private progress = "";
@@ -685,6 +690,9 @@ export class ImageGenPanel {
       case "setProvider":
         this.settings.provider = action.provider;
         await this.context.globalState.update(KEY_SETTINGS, this.settings);
+        if (action.provider === "codex") {
+          this.codexOk = await codexAvailable();
+        }
         await this.syncComfy();
         if (action.provider === "openai" && !(await this.context.secrets.get(KEY_OPENAI))) {
           this.message = "Falta la clave de OpenAI: guárdala para generar.";
@@ -846,7 +854,7 @@ export class ImageGenPanel {
     prefs.seed = action.seed;
     if (this.settings.provider === "comfyui") {
       prefs.model = action.model;
-    } else {
+    } else if (this.settings.provider === "openai") {
       prefs.openaiModel = action.model;
     }
     await this.context.globalState.update(KEY_SETTINGS, this.settings);
@@ -872,6 +880,18 @@ export class ImageGenPanel {
           denoise: action.denoise,
           onProgress: (text) => this.postProgress(text),
         });
+      } else if (this.settings.provider === "codex") {
+        this.abort = new AbortController();
+        // El prompt negativo y las LoRAs no existen con Codex: se ignoran.
+        bytes = (
+          await generateCodex({
+            prompt: action.prompt,
+            width: action.width,
+            height: action.height,
+            signal: this.abort.signal,
+            onProgress: (text) => this.postProgress(text),
+          })
+        ).bytes;
       } else {
         const key = await this.context.secrets.get(KEY_OPENAI);
         if (!key) {
@@ -901,7 +921,7 @@ export class ImageGenPanel {
           `El tamaño pedido (${action.requested.width}×${action.requested.height}) se recortó al máximo de ${MAX_SIDE} por lado.`;
       }
       // El MCP usará el modelo que acaba de funcionar aquí si no le piden otro.
-      if (isImageShareEnabled(this.context)) {
+      if (this.settings.provider !== "codex" && isImageShareEnabled(this.context)) {
         await writeImageShare({ model: action.model });
       }
     } finally {
@@ -1107,8 +1127,14 @@ export class ImageGenPanel {
     }
     const current = history.find((entry) => entry.file === this.currentFile);
     const comfy = this.settings.provider === "comfyui";
+    const codex = this.settings.provider === "codex";
+    if (codex && this.codexOk === undefined) {
+      this.codexOk = await codexAvailable();
+    }
     let status = "Falta la clave de OpenAI";
-    if (comfy) {
+    if (codex) {
+      status = this.codexOk ? "Codex listo" : "Codex no encontrado";
+    } else if (comfy) {
       status = this.connected ? `Conectado a ComfyUI ${this.comfyVersion}` : "Sin conexión";
     } else if (hasKey) {
       status = "OpenAI listo";
@@ -1117,9 +1143,9 @@ export class ImageGenPanel {
       provider: this.settings.provider,
       url: this.settings.url,
       port: this.settings.port,
-      connected: comfy ? this.connected : hasKey,
+      connected: codex ? this.codexOk === true : comfy ? this.connected : hasKey,
       status,
-      models: comfy ? this.models : Object.keys(OPENAI_MODELS),
+      models: codex ? [] : comfy ? this.models : Object.keys(OPENAI_MODELS),
       loras: comfy ? this.loras : [],
       hasKey,
       openaiUrl: this.settings.openaiUrl,
@@ -1171,6 +1197,7 @@ export class ImageGenPanel {
 
   /** Suelta el singleton al cerrarse, sin volver a disponer el panel. */
   private release(): void {
+    this.abort?.abort();
     unwatchFile(shotFile());
     unwatchFile(this.watchedDir);
     if (ImageGenPanel.current === this) {

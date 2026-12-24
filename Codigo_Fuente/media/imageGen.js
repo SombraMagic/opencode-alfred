@@ -12,6 +12,9 @@
     port: $("port"),
     connect: $("btn-connect"),
     fieldPort: $("field-port"),
+    fieldUrl: $("field-url"),
+    blockModel: $("block-model"),
+    blockNegative: $("block-negative"),
     fieldKey: $("field-key"),
     key: $("key"),
     keyDot: $("key-dot"),
@@ -174,7 +177,7 @@
 
   /** Modelo con el que se generaría ahora: el de ComfyUI o el texto de OpenAI. */
   function modeloElegido() {
-    const comfy = !state || state.provider !== "openai";
+    const comfy = !state || state.provider === "comfyui";
     return comfy ? modeloComfy : el.modelInput.value.trim();
   }
 
@@ -365,7 +368,8 @@
       sembrarPrefs(next.prefs);
     }
 
-    const comfy = next.provider !== "openai";
+    const comfy = next.provider === "comfyui";
+    const codex = next.provider === "codex";
     const conectado = next.connected === true;
     el.dot.classList.toggle("on", conectado);
     el.connect.classList.toggle("on", conectado);
@@ -379,7 +383,12 @@
     // Con OpenAI o compatible la URL manda y el puerto no pinta nada; el sondeo
     // tampoco: CONECTAR solo valida y guarda.
     el.fieldPort.hidden = !comfy;
-    el.fieldKey.hidden = comfy;
+    // Con Codex no hay servidor, clave, modelo ni prompt negativo: solo prompt y tamaño.
+    el.fieldUrl.hidden = codex;
+    el.connect.hidden = codex;
+    el.fieldKey.hidden = comfy || codex;
+    el.blockModel.hidden = codex;
+    el.blockNegative.hidden = codex;
     el.url.placeholder = comfy ? "http://127.0.0.1" : "URL base del servicio compatible con OpenAI";
     el.url.title = comfy
       ? "Dirección del servidor de ComfyUI, con http:// o https://"
@@ -444,7 +453,7 @@
     el.blockLoras.hidden = !comfy;
     el.blockSource.hidden = !comfy;
     el.blockSeed.hidden = !comfy;
-    el.sizeOpenaiHint.hidden = comfy;
+    el.sizeOpenaiHint.hidden = comfy || codex;
 
     const fuente = next.source;
     const urlFuente = fuente ? fuente.url : "";
@@ -572,8 +581,10 @@
       el.prompt.focus();
       return;
     }
-    const comfy = state.provider !== "openai";
-    const elegido = comfy ? modeloComfy : el.modelInput.value.trim();
+    const comfy = state.provider === "comfyui";
+    const codex = state.provider === "codex";
+    // Codex no tiene modelo: el host solo exige un texto no vacío.
+    const elegido = codex ? "codex" : comfy ? modeloComfy : el.modelInput.value.trim();
     if (!elegido) {
       (comfy ? el.model : el.modelInput).focus();
       return;

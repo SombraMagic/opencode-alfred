@@ -22,6 +22,7 @@
         <select id="provider" class="gen-input">
           <option value="comfyui">ComfyUI</option>
           <option value="openai">OpenAI</option>
+          <option value="codex">Codex</option>
         </select>
       </div>
       <div class="gen-field" id="field-url">
@@ -52,7 +53,7 @@
         <textarea id="prompt" class="gen-input gen-textarea" rows="7" spellcheck="false" placeholder="Describe la imagen que quieres generar" aria-label="Prompt"></textarea>
       </div>
 
-      <div class="gen-field">
+      <div class="gen-field" id="block-model">
         <span class="label" id="model-label">MODELO</span>
         <div class="gen-model-row" id="model-row">
           <select id="model" class="gen-input" aria-labelledby="model-label"></select>
@@ -118,7 +119,7 @@
         </div>
       </div>
 
-      <div class="gen-field">
+      <div class="gen-field" id="block-negative">
         <label class="label" for="negative">PROMPT NEGATIVO</label>
         <textarea id="negative" class="gen-input gen-textarea gen-textarea-sm" rows="2" spellcheck="false" placeholder="Lo que no quieres que salga" aria-label="Prompt negativo"></textarea>
       </div>

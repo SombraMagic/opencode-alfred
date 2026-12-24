@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { catalog, generate } from "../images/comfy";
+import { generateCodex } from "../images/codex";
 import { generateImage } from "../images/openai";
 import {
   checkImageShare,
@@ -29,14 +30,14 @@ export const IMAGE_TOOLS = [
   {
     name: "generar_imagen",
     description:
-      "Genera una imagen con el generador que la persona compartió (ComfyUI u OpenAI) y la guarda en su carpeta de imágenes. Solo funciona mientras esté compartido: si no, devuelve un aviso y no genera nada.",
+      "Genera una imagen con el generador que la persona compartió (ComfyUI, OpenAI o Codex) y la guarda en su carpeta de imágenes. Solo funciona mientras esté compartido: si no, devuelve un aviso y no genera nada.",
     inputSchema: {
       type: "object",
       properties: {
         prompt: { type: "string", description: "Qué se quiere ver. Obligatorio." },
         negative: {
           type: "string",
-          description: "Lo que no debe salir. Solo lo usa ComfyUI.",
+          description: "Lo que no debe salir. Solo lo usa ComfyUI; con Codex se añade al prompt como «evitar: …».",
         },
         width: {
           type: "integer",
@@ -111,6 +112,14 @@ async function generarImagen(args: Record<string, unknown>): Promise<string> {
         height,
         loras: [],
       });
+    } else if (share.provider === "codex") {
+      bytes = (
+        await generateCodex({
+          prompt: negative ? `${prompt}\nEvitar: ${negative}` : prompt,
+          width,
+          height,
+        })
+      ).bytes;
     } else {
       const model = share.model || DEFAULT_OPENAI_MODEL;
       const result = await generateImage({
