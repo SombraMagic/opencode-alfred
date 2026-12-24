@@ -721,7 +721,7 @@
       </td>
       <td>
         <select class="db-struct-edit-select col-type" ${isGen ? "disabled" : ""} style="min-width:90px;">
-          ${typeOptions.map((t) => `<option value="${t}" ${t === typeUpper ? "selected" : ""}>${t}</option>`).join("")}
+          ${typeOptions.map((t) => `<option value="${escapeHtml(t)}" ${t === typeUpper ? "selected" : ""}>${escapeHtml(t)}</option>`).join("")}
         </select>
       </td>
       <td>
