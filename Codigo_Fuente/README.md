@@ -237,7 +237,7 @@ con `jsonc-parser` conservando los comentarios.
 
 ### Generador de imágenes IA
 
-Pestaña central, desde el botón de foto de la vista `Control`. Dos motores:
+Pestaña central, desde el botón de foto de la vista `Control`. Tres motores:
 
 - **ComfyUI**: texto a imagen e imagen a imagen contra un servidor propio (URL, puerto y todo
   lo que haga falta en el panel; por defecto `http://localhost:8188`). Los checkpoints y las
@@ -252,6 +252,11 @@ Pestaña central, desde el botón de foto de la vista `Control`. Dos motores:
 - **OpenAI o un servicio compatible**: texto a imagen con una clave propia, guardada en
   `secrets` (`opencodeAgents.imageGen.openaiKey`); al panel solo vuelve si hay clave o no. La
   URL base es configurable (`http://localhost:8000/v1`, etc.) y el modelo se escribe a mano.
+- **Codex**: genera con `codex exec` (oculto, solo lectura) y copia el PNG al historial. Ignora
+  modelo, pasos, guía, semilla y LoRAs; basta con que `codex --version` responda.
+- **Referencias**: hasta 4 imágenes bajo el historial (arrastra desde él; quita con ✕ o
+  arrastrando fuera). ComfyUI usa la primera como imagen de partida, OpenAI las manda a
+  `/images/edits` y Codex las adjunta. El MCP las comparte con `imagen_referencias`.
 
 Los lados se recortan a 2048 px y a múltiplos de 8 en el host, con aviso. Las imágenes se
 guardan en `.alfred/imagenes` (sin proyecto abierto, en el almacén global) y el historial es esa

@@ -6,6 +6,12 @@ Una entrada por versión publicada. El `.vsix` de cada versión está en
 Las versiones 0.8.3 a 0.8.7 y 0.8.9 a 0.8.11 solo subieron el número para reinstalar el `.vsix`
 con VS Code abierto: no son releases y lo que trajeron está reunido en la 0.8.8 y la 0.8.12.
 
+## [0.10.3] - 2026-12-24
+
+- **Generador de imágenes: Codex como tercer proveedor**. Además de ComfyUI y OpenAI, genera con `codex exec` (oculto y en solo lectura) y copia el PNG al historial. Ignora modelo, pasos, guía, semilla y LoRAs. También sirve a otros agentes por `generar_imagen` al compartir el generador.
+- **Hasta 4 imágenes de referencia**. Un contenedor REFERENCIAS bajo el historial: arrastra desde el historial y quita con la ✕ o arrastrando fuera. ComfyUI usa la primera como imagen de partida, OpenAI las manda a `/images/edits` y Codex las adjunta.
+- **MCP de Alfred 1.9.0**. Herramienta nueva `imagen_referencias` (lee, fija o vacía las referencias compartidas con el panel). Los agentes deben relanzar su sesión para verla.
+
 ## [0.10.2] - 2026-12-24
 
 - **Seguridad: `mysql2` 3.27.0**. Sustituye a la 3.24.6 y corrige una inyección SQL cuando el servidor MariaDB usa `NO_BACKSLASH_ESCAPES`. Afecta al panel de Bases de datos y al Radar.
