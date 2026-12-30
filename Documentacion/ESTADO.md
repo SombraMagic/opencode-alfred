@@ -1,11 +1,17 @@
 # Estado del proyecto
 
-Última revisión: 30 de diciembre de 2026 · versión **0.10.4**
+Última revisión: 30 de diciembre de 2026 · versión **0.10.7**
+
+La **0.10.7** (2026-12-30) añade Gemini, con Antigravity CLI (`agy`), como cuarto agente de sesión: terminal,
+agentes, MCP, plugins, skills, instrucciones y permisos. Pendiente: sesiones, contexto, cuota, estadísticas de
+prompts, asignación de modelos y envío directo del dictado. El instalable está en
+`Instalable/opencode-alfred-0.10.7.vsix`. MCP, plugins y agentes probados con `agy` 1.6.6; sin comprobar que
+`agy` aplique el permiso `always-proceed`.
 
 La **0.10.4** (2026-12-30) es de correcciones: un fallo de lectura o un JSON roto ya no sobrescribe
 las configuraciones de opencode y Claude, renombrar un agente cambiando solo mayúsculas no lo borra
 en Windows y el editor de estructura de Bases de datos escapa el tipo de columna. El instalable está
-en `Instalable/opencode-alfred-0.10.4.vsix`. Errores de disco probados simulados, no en VS Code real;
+en `Instalable/opencode-alfred-0.10.4.vsix` (sustituido por la 0.10.7). Errores de disco probados simulados, no en VS Code real;
 instalada y arrancada en VS Code: la ruta de `mcp_alfred` se actualiza sin tocar el resto de la config.
 
 La **0.10.3** (2026-12-24) añade Codex como proveedor del generador de imágenes y hasta 4 imágenes

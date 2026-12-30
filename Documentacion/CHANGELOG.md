@@ -6,7 +6,9 @@ Una entrada por versión publicada. El `.vsix` de cada versión está en
 Las versiones 0.8.3 a 0.8.7 y 0.8.9 a 0.8.11 solo subieron el número para reinstalar el `.vsix`
 con VS Code abierto: no son releases y lo que trajeron está reunido en la 0.8.8 y la 0.8.12.
 
-## [Sin publicar]
+## [0.10.7] - 2026-12-30
+
+Las versiones 0.10.5 y 0.10.6 fueron paquetes locales de prueba: no se publicaron.
 
 - **Antigravity CLI (Gemini) como cuarto agente de sesión**. Si `agy` está instalado, el selector permite abrir su terminal, ver y crear agentes, encender y apagar MCP y plugins, ver skills, editar sus instrucciones y aceptar permisos. El MCP de Alfred también se instala en él. Todavía sin sesiones, contexto, cuota, estadísticas de prompts, asignación de modelos ni envío directo del dictado.
 - **Tipos**. Corregidos dos errores de `typecheck` en ComfyUI y Codex.
