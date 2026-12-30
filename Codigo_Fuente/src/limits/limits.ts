@@ -1,7 +1,10 @@
 import * as fs from "fs/promises";
+import { execFile } from "node:child_process";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import type { OpencodeApi } from "../agents/connectors";
+import { resolveCommand } from "../agents/executable";
 import { configFileCandidates, globalOpencodeDir, opencodeAuthPath, opencodeDataDir } from "../agents/paths";
 import { claudeHome } from "../providers/claude";
 import { codexCall } from "../providers/codexServer";
@@ -885,6 +888,82 @@ async function codexLimits(at: number): Promise<ProviderLimits> {
   }
 }
 
+// ── Antigravity (agy usage) ─────────────────────────────────────────────────
+
+/** Salida de `agy usage --json`: una ventana por bucket de cada grupo de modelos. */
+export function parseAgyUsage(body: unknown, updatedAt: number): ProviderLimits {
+  type Bucket = { id?: unknown; name?: unknown; window?: unknown; remaining_fraction?: unknown; reset_time?: unknown } | null;
+  type Group = { name?: unknown; buckets?: unknown } | null;
+  const raw = (body as { command?: { data?: { groups?: unknown } } } | null | undefined)?.command?.data?.groups;
+  const groups = (Array.isArray(raw) ? raw : []) as Group[];
+  const windows: LimitWindow[] = [];
+  groups.forEach((group, g) => {
+    const buckets = (Array.isArray(group?.buckets) ? group.buckets : []) as Bucket[];
+    buckets.forEach((bucket, b) => {
+      const resetsAt = toEpochMs(bucket?.reset_time);
+      // agy omite los ceros (`omitempty`): sin fracción pero con reinicio es cuota agotada.
+      const left =
+        bucket?.remaining_fraction === undefined && resetsAt !== undefined
+          ? 0
+          : finiteNumber(bucket?.remaining_fraction);
+      if (left === undefined) {
+        return;
+      }
+      const name = typeof bucket?.name === "string" ? bucket.name.replace(/ Remaining$/, "") : "";
+      const span = typeof bucket?.window === "string" ? bucket.window : "";
+      const label = span === "weekly" ? "Semanal" : name || span || "Límite";
+      const suffix = groups.length > 1 && typeof group?.name === "string" && group.name ? ` · ${group.name}` : "";
+      windows.push({
+        id: typeof bucket?.id === "string" && bucket.id ? bucket.id : `agy-${g}-${b}`,
+        label: label + suffix,
+        used: Math.max(0, Math.min(100, Math.round((1 - left) * 10000) / 100)),
+        limit: 100,
+        unit: "porcentaje",
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
+      });
+    });
+  });
+  if (windows.length === 0) {
+    return errorLimits("agy", "Antigravity no ha devuelto ningún límite de uso para esta cuenta.", updatedAt);
+  }
+  return { id: "agy", name: nameOf("agy"), status: "ok", windows, updatedAt };
+}
+
+/** Cuota de Antigravity por su CLI, que no gasta cuota. La sesión la gestiona agy. */
+function agyLimits(at: number): Promise<ProviderLimits> {
+  const target = resolveCommand("agy");
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      target.file,
+      [...target.prefix, "usage", "--json"],
+      { windowsHide: true, cwd: homedir(), timeout: 20_000 },
+      (err, stdout, stderr) => {
+        let body: { status?: unknown } | null | undefined;
+        try {
+          body = JSON.parse(stdout.trim());
+        } catch {
+          // Sin JSON: abajo se decide el mensaje; la salida cruda no se propaga.
+        }
+        if (body?.status === "SUCCESS") {
+          resolve(parseAgyUsage(body, at));
+          return;
+        }
+        let msg = "agy no devolvió la cuota: comprueba que está actualizado.";
+        if (/not (logged|signed) in|please sign in|agy login/i.test(`${stdout}\n${stderr}`)) {
+          msg = "Sin sesión de Antigravity en este equipo: inicia sesión con agy login.";
+        } else if (err?.code === "ENOENT") {
+          msg = "Antigravity CLI (agy) no está instalado en este equipo.";
+        } else if (err?.killed) {
+          msg = "agy no respondió a tiempo.";
+        }
+        reject(new Error(msg));
+      }
+    );
+    // Sin entrada: un login interactivo no puede quedarse esperando.
+    child.stdin?.end();
+  });
+}
+
 // ── OpenCode Go (estimación local sobre las BD de opencode, solo lectura) ───
 
 export interface GoCostRow {
@@ -1443,7 +1522,7 @@ async function hasGoConnection(): Promise<boolean> {
 
 /**
  * Proveedores con adaptador de límites: lista blanca de escrituras a `limitsProviders`.
- * `claude` y `codex` no están a propósito: su tarjeta la pone el agente de sesión, no este ajuste.
+ * `claude`, `codex` y `agy` no están a propósito: su tarjeta la pone el agente de sesión, no este ajuste.
  */
 export const LIMITS_ADAPTER_IDS = [
   "deepseek",
@@ -1587,7 +1666,7 @@ async function limitsFor(
       case "codex":
         return await codexLimits(now);
       case "agy":
-        throw new Error("La cuota de Antigravity todavía no se lee aquí: usa /usage en su terminal.");
+        return await agyLimits(now);
       default:
         throw new Error(`Sin adaptador de límites para «${id}».`);
     }

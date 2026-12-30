@@ -337,8 +337,9 @@ El selector del mando decide qué config lee y escribe la extensión:
 | Antigravity (Gemini) | `~/.gemini/config/agents` y `.agents/agents` | `mcp_config.json` | solo lectura | `~/.gemini/config/config.json` |
 
 Antigravity CLI (`agy`) es el sucesor de Gemini CLI y su soporte es inicial: terminal, agentes, MCP,
-skills, plugins, instrucciones y permisos. Todavía no se leen sus sesiones, contexto, cuota ni
-estadísticas de prompts, y no se le asignan modelos ni se le envía el dictado directamente.
+skills, plugins, instrucciones y permisos; la tarjeta de Límites lee su cuota con `agy usage`.
+Todavía no se leen sus sesiones, contexto ni estadísticas de prompts, y no se le asignan modelos
+ni se le envía el dictado directamente.
 
 ## Dónde escribe
 
