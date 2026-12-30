@@ -1188,9 +1188,12 @@ async function modifyJsonFile(
 ): Promise<void> {
   let text = "{}\n";
   try {
-    text = await fs.readFile(file, "utf8");
-  } catch {
-    // No existe: se crea con el contenido mínimo.
+    text = (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "");
+  } catch (err) {
+    // Solo «no existe» parte de vacío: con otro error se machacaría el fichero.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
   }
   if (text.trim()) {
     const errors: ParseError[] = [];
@@ -1220,7 +1223,16 @@ export async function setClaudeItem(
       throw new Error("Los servidores MCP globales de Claude no se pueden desactivar desde aquí.");
     }
     const file = projectLocalSettingsFile(projectRoot);
-    const current = readJson(file)?.disabledMcpjsonServers;
+    // Sin readJson: se traga los errores y la lista se reescribiría incompleta.
+    let text = "";
+    try {
+      text = (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw err;
+      }
+    }
+    const current = asObject(parseJsonc(text, [], { allowTrailingComma: true }))?.disabledMcpjsonServers;
     const list = Array.isArray(current) ? current.filter((n): n is string => typeof n === "string") : [];
     const next = on
       ? list.filter((n) => n !== name)

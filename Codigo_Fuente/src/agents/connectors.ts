@@ -7,12 +7,13 @@ import {
   modify,
   parse as parseJsonc,
   parseTree,
+  ParseError,
 } from "jsonc-parser";
 import type { Node } from "jsonc-parser";
 import type { BenchlmScores } from "../benchlm/scores";
 import { Registry, RegistryModel } from "./config";
-import { configFileCandidates, globalOpencodeDir } from "./paths";
-import { loadRegistry, pathExists, writeAtomic } from "./store";
+import { configFileCandidates, fileExists, globalOpencodeDir } from "./paths";
+import { loadRegistry, writeAtomic } from "./store";
 
 export type OpencodeApi = (method: string, route: string, body?: unknown) => Promise<string>;
 export type FormValue = string | number | boolean | string[];
@@ -683,11 +684,11 @@ async function readConfigSnapshot(): Promise<ConfigSnapshot> {
 async function globalPolicyFile(): Promise<string> {
   const dir = globalOpencodeDir();
   const jsonc = path.join(dir, "opencode.jsonc");
-  if (await pathExists(jsonc)) {
+  if (await fileExists(jsonc)) {
     return jsonc;
   }
   const json = path.join(dir, "opencode.json");
-  if (await pathExists(json)) {
+  if (await fileExists(json)) {
     return json;
   }
   return jsonc;
@@ -855,12 +856,20 @@ export class ConnectorService {
     const file = await globalPolicyFile();
     let text = SCHEMA_SKELETON;
     try {
-      text = await fs.readFile(file, "utf8");
-    } catch {
-      // no existe: se crea con el esquema
+      text = (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "");
+    } catch (err) {
+      // Solo «no existe» parte del esquema: con otro error se machacaría el fichero.
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw err;
+      }
     }
     if (!text.trim()) {
       text = SCHEMA_SKELETON;
+    }
+    const parseErrors: ParseError[] = [];
+    parseJsonc(text, parseErrors, { allowTrailingComma: true, disallowComments: false, allowEmptyContent: true });
+    if (parseErrors.length > 0) {
+      throw new Error(`${path.basename(file)} tiene un JSON inválido; no se ha modificado.`);
     }
     const next = appendPolicyStatement(removePolicyStatements(text, providerId), {
       action: "provider.use",
@@ -911,8 +920,11 @@ export class ConnectorService {
     for (const file of configFileCandidates()) {
       let text: string;
       try {
-        text = await fs.readFile(file, "utf8");
-      } catch {
+        text = (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "");
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+          errors.push(`No se pudo leer ${path.basename(file)}: ${detailOf(err)}`);
+        }
         continue;
       }
       const before = text;
@@ -921,6 +933,12 @@ export class ConnectorService {
         text = removeProviderEntries(text, candidate);
       }
       if (text === before) {
+        continue;
+      }
+      const parseErrors: ParseError[] = [];
+      parseJsonc(before, parseErrors, { allowTrailingComma: true, disallowComments: false, allowEmptyContent: true });
+      if (parseErrors.length > 0) {
+        errors.push(`${path.basename(file)} tiene un JSON inválido; no se ha modificado.`);
         continue;
       }
       try {

@@ -1,3 +1,4 @@
+import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
@@ -105,6 +106,22 @@ export function configFileCandidates(): string[] {
   out.push(path.join(g, "opencode.json"));
   out.push(path.join(g, "opencode.jsonc"));
   return out;
+}
+
+/**
+ * Existencia para decidir dónde escribir: solo ENOENT es «no existe». Con otro error lanza,
+ * porque darlo por ausente acabaría pisando o esquivando una config que sí está.
+ */
+export async function fileExists(file: string): Promise<boolean> {
+  try {
+    await fs.access(file);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+    return false;
+  }
 }
 
 export function isSamePath(a: string, b: string): boolean {

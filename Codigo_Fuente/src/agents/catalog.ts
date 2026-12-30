@@ -3,7 +3,7 @@ import { existsSync, type Dirent } from "fs";
 import * as os from "os";
 import * as path from "path";
 import { applyEdits, FormattingOptions, modify, parse as parseJsonc, ParseError } from "jsonc-parser";
-import { expandHome, globalOpencodeDir, projectRoot } from "./paths";
+import { expandHome, fileExists, globalOpencodeDir, projectRoot } from "./paths";
 import { parseAgentFile } from "./parser";
 
 export type ConfigScope = "global" | "project";
@@ -107,9 +107,19 @@ async function modifyJson(
 ): Promise<void> {
   let text = fallback;
   try {
-    text = await fs.readFile(file, "utf8");
-  } catch {
-    /* create new */
+    text = (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "");
+  } catch (err) {
+    // Solo «no existe» parte de vacío: con otro error se machacaría el fichero.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+  if (text.trim()) {
+    const errors: ParseError[] = [];
+    parseJsonc(text, errors, { allowTrailingComma: true, disallowComments: false, allowEmptyContent: true });
+    if (errors.length > 0) {
+      throw new Error(`${path.basename(file)} tiene un JSON inválido; no se ha modificado.`);
+    }
   }
   const edits = modify(text, keyPath, value, { formattingOptions: FMT });
   await writeAtomic(file, applyEdits(text, edits));
@@ -576,7 +586,7 @@ async function pluginSkillRoots(): Promise<string[]> {
 async function ensureScopeConfig(scope: ConfigScope): Promise<string> {
   const candidates = scope === "global" ? globalConfigFiles().reverse() : projectConfigFiles();
   for (const file of candidates) {
-    if (await pathExists(file)) {
+    if (await fileExists(file)) {
       return file;
     }
   }
@@ -588,7 +598,7 @@ async function ensureScopeConfig(scope: ConfigScope): Promise<string> {
     scope === "global"
       ? path.join(root, "opencode.jsonc")
       : path.join(root, ".opencode", "opencode.json");
-  if (!(await pathExists(target))) {
+  if (!(await fileExists(target))) {
     await writeAtomic(target, `{\n  "$schema": "https://opencode.ai/config.json"\n}\n`);
   }
   return target;
@@ -755,12 +765,12 @@ export async function setPluginEnabled(
   enabled: boolean,
   filePath?: string
 ): Promise<string> {
-  const file = filePath && (await pathExists(filePath)) ? filePath : await ensureScopeConfig(scope);
+  const file = filePath && (await fileExists(filePath)) ? filePath : await ensureScopeConfig(scope);
   let key: "plugins" | "plugin" = "plugins";
   let entries: unknown[] = [];
   try {
     const obj = asObject(
-      parseJsonc(await fs.readFile(file, "utf8"), [], {
+      parseJsonc((await fs.readFile(file, "utf8")).replace(/^\uFEFF/, ""), [], {
         allowTrailingComma: true,
         disallowComments: false,
       })
@@ -770,8 +780,11 @@ export async function setPluginEnabled(
     if (Array.isArray(current)) {
       entries = current;
     }
-  } catch {
-    /* file does not exist yet: start from an empty list */
+  } catch (err) {
+    // Solo «no existe» parte de una lista vacía: si no, se perderían los demás plugins.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
   }
   const next = entries.filter((entry) => pluginSpec(entry) !== spec);
   if (enabled) {
@@ -795,7 +808,7 @@ export async function setDiscoveredPluginEnabled(
   let entries: unknown[] = [];
   try {
     const obj = asObject(
-      parseJsonc(await fs.readFile(file, "utf8"), [], {
+      parseJsonc((await fs.readFile(file, "utf8")).replace(/^\uFEFF/, ""), [], {
         allowTrailingComma: true,
         disallowComments: false,
       })
@@ -805,8 +818,11 @@ export async function setDiscoveredPluginEnabled(
     if (Array.isArray(current)) {
       entries = current;
     }
-  } catch {
-    /* fichero sin crear o ilegible: se parte de una lista vacía */
+  } catch (err) {
+    // Solo «no existe» parte de una lista vacía: si no, se perderían los demás plugins.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
   }
   const deny = `-${name}`;
   const next = entries.filter((entry) => pluginSpec(entry) !== deny);

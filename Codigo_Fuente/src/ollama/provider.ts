@@ -18,8 +18,12 @@ function globalConfigFiles(): string[] {
 
 async function readIfExists(file: string): Promise<string | undefined> {
   try {
-    return await fs.readFile(file, "utf8");
-  } catch {
+    return (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "");
+  } catch (err) {
+    // Solo «no existe» es ausencia: con otro error se machacaría el fichero.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
     return undefined;
   }
 }

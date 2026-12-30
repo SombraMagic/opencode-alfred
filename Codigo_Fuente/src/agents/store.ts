@@ -12,6 +12,7 @@ import {
   globalAgentDirs,
   globalAgentsMdPath,
   globalOpencodeDir,
+  isSamePath,
   opencodeAuthPath,
   opencodeDataDir,
   opencodeModelsCachePath,
@@ -201,7 +202,8 @@ export async function saveAgent(
   if (currentFilePath && path.basename(currentFilePath) !== `${name}.md`) {
     const newFile = path.join(path.dirname(currentFilePath), `${name}.md`);
     await writeAtomic(newFile, serializeAgentFile(frontmatter, prompt));
-    if (path.normalize(newFile) !== path.normalize(currentFilePath)) {
+    // En Windows «Foo.md» y «foo.md» son el mismo fichero: borrar el viejo borraría el nuevo.
+    if (!isSamePath(newFile, currentFilePath)) {
       await fs.rm(currentFilePath, { force: true });
     }
     return newFile;
