@@ -124,8 +124,9 @@ interface SessionRow {
 }
 
 /**
- * Mensaje ya parseado de `session_message`. Los lectores de Claude Code y Codex traducen sus
- * registros a esta misma forma (`idle` = fin de turno) para reutilizar el armado de prompts.
+ * Mensaje ya parseado de `session_message`. Los lectores de Claude Code, Codex y Antigravity
+ * traducen sus registros a esta misma forma (`idle` = fin de turno) para reutilizar el armado de
+ * prompts.
  */
 export interface Msg {
   session: string;
@@ -439,7 +440,7 @@ export function scanOpencodePrompts(options: ScanPromptOptions): PromptScanResul
 
 /**
  * Prompts de cada sesión raíz y su árbol, ya con los mensajes agrupados por sesión. Lo comparten
- * el lector de opencode y los de Claude Code y Codex.
+ * el lector de opencode y los de Claude Code, Codex y Antigravity.
  */
 export function promptsFromSessions(
   trees: Map<string, Set<string>>,

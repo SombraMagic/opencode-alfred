@@ -1,19 +1,23 @@
 /**
- * Lectores de prompts de Claude Code y Codex: traducen sus registros de sesión a los mensajes de
- * `promptFlow.ts` y reutilizan el mismo armado (fin de turno, tramos, tokens y coste). Solo
- * lectura: nunca se escribe nada en `~/.claude` ni en `~/.codex`.
+ * Lectores de prompts de Claude Code, Codex y Antigravity (`agy`): traducen sus registros de sesión
+ * a los mensajes de `promptFlow.ts` y reutilizan el mismo armado (fin de turno, tramos, tokens y
+ * coste). Solo lectura: nunca se escribe nada en `~/.claude`, `~/.codex` ni `~/.gemini`.
  */
 import { readdirSync, readFileSync, statSync } from "fs";
+import * as os from "os";
 import * as path from "path";
 import * as zlib from "zlib";
 import { isSamePath } from "../agents/paths";
+import { agyConversations, type AgyConversation } from "../providers/agy";
 import { plainText, projectSessionsDir, sessionFiles } from "../providers/claude";
 import { codexHome } from "../providers/codex";
+import { openSqliteReadOnly } from "./opencodeStats";
 import { LOOKBACK_MS, promptsFromSessions, type Msg, type PromptBuildOptions, type PromptScanResult } from "./promptFlow";
 
 /** Nombre de la fila de la sesión principal, el mismo que en el Explorador. */
 const CLAUDE_LANE = "CLAUDE";
 const CODEX_LANE = "CODEX";
+const AGY_LANE = "GEMINI";
 
 type Json = Record<string, unknown>;
 
@@ -500,4 +504,277 @@ export function scanCodexPrompts(options: PromptBuildOptions): PromptScanResult 
   });
   const result = assemble(roots, floor, options);
   return error ? { ...result, error } : result;
+}
+
+/* ------------------------------- Antigravity ------------------------------ */
+
+interface AgyStep {
+  index: number;
+  /** Inicio según el JSONL, con precisión de un segundo. */
+  at: number;
+  user: boolean;
+  /** Petición al modelo. */
+  model: boolean;
+  text: string;
+  name: string;
+  input: number;
+  cacheRead: number;
+  output: number;
+}
+
+/** Lo que solo está en la base de la conversación: fin exacto y razonamiento de cada paso. */
+interface AgyMeta {
+  end: number;
+  reasoning: number;
+}
+
+const agyStepCache = new Map<string, { sig: string; steps: AgyStep[] }>();
+const agyMetaCache = new Map<string, { sig: string; meta: Map<number, AgyMeta> }>();
+/** El id forma parte de rutas: solo UUID. */
+const AGY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Un fin más lejos que esto del inicio del paso no es creíble: los campos no están documentados. */
+const AGY_MAX_STEP_MS = 24 * 60 * 60 * 1000;
+
+/** Pasos de un `transcript.jsonl`, por `step_index` (si se repite, gana la última línea). */
+function agySteps(file: string): AgyStep[] {
+  const stat = mtime(file);
+  if (!stat) {
+    return [];
+  }
+  const cached = agyStepCache.get(file);
+  if (cached && cached.sig === stat.sig) {
+    return cached.steps;
+  }
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return cached?.steps ?? [];
+  }
+  const byIndex = new Map<number, AgyStep>();
+  for (const raw of text.split("\n")) {
+    let line: Json | undefined;
+    try {
+      line = obj(JSON.parse(raw));
+    } catch {
+      continue; // Línea vacía o a medio escribir.
+    }
+    const at = time(line?.created_at);
+    const index = line?.step_index;
+    if (!line || at <= 0 || typeof index !== "number") {
+      continue;
+    }
+    const user = line.type === "USER_INPUT" && line.source === "USER_EXPLICIT";
+    const content = user ? str(line.content) : "";
+    byIndex.set(index, {
+      index,
+      at,
+      user,
+      model: line.type === "PLANNER_RESPONSE" && line.source === "MODEL",
+      // El resto del contenido son metadatos que añade el CLI.
+      text: (/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(content)?.[1] ?? content).trim(),
+      // Sin el sufijo de esfuerzo, para casar con models.dev.
+      name: str(line.model).replace(/-(low|medium|high|xhigh)$/, ""),
+      input: num(line.input_tokens),
+      cacheRead: num(line.cache_read_tokens),
+      output: num(line.output_tokens),
+    });
+  }
+  const steps = [...byIndex.values()].sort((a, b) => a.index - b.index);
+  agyStepCache.set(file, { sig: stat.sig, steps });
+  return steps;
+}
+
+/** Campos de un mensaje protobuf (varint o bytes; el último gana). Ante lo ilegible, se corta. */
+function protoFields(buf: unknown): Map<number, number | Uint8Array> {
+  const out = new Map<number, number | Uint8Array>();
+  if (!(buf instanceof Uint8Array)) {
+    return out;
+  }
+  let pos = 0;
+  const varint = (): number | undefined => {
+    let value = 0;
+    for (let n = 0; n < 10 && pos < buf.length; n++) {
+      const byte = buf[pos++];
+      value += (byte & 0x7f) * 128 ** n;
+      if (byte < 0x80) {
+        return value;
+      }
+    }
+    return undefined;
+  };
+  // Cada vuelta consume al menos un byte: termina siempre.
+  while (pos < buf.length) {
+    const key = varint();
+    if (key === undefined) {
+      break;
+    }
+    const field = Math.floor(key / 8);
+    const wire = key % 8;
+    if (wire === 0) {
+      const value = varint();
+      if (value === undefined) {
+        break;
+      }
+      out.set(field, value);
+    } else if (wire === 1) {
+      pos += 8;
+    } else if (wire === 5) {
+      pos += 4;
+    } else if (wire === 2) {
+      const length = varint();
+      if (length === undefined || length > buf.length - pos) {
+        break;
+      }
+      out.set(field, buf.subarray(pos, pos + length));
+      pos += length;
+    } else {
+      break;
+    }
+  }
+  return out;
+}
+
+/** `steps.metadata` de la base de una conversación; solo se reabre si cambió ella o su `-wal`. */
+function agyMeta(file: string): Map<number, AgyMeta> {
+  const stat = mtime(file);
+  if (!stat) {
+    return new Map();
+  }
+  const sig = `${stat.sig}|${mtime(`${file}-wal`)?.sig ?? ""}`;
+  const cached = agyMetaCache.get(file);
+  if (cached && cached.sig === sig) {
+    return cached.meta;
+  }
+  // Bloqueada o ilegible: vale lo último leído y se reintenta en el siguiente sondeo.
+  const db = openSqliteReadOnly(file);
+  if (!db) {
+    return cached?.meta ?? new Map();
+  }
+  try {
+    const meta = new Map<number, AgyMeta>();
+    for (const row of db.prepare("SELECT idx, metadata FROM steps").all() as Array<Record<string, unknown>>) {
+      const fields = protoFields(row.metadata);
+      const end = protoFields(fields.get(8));
+      meta.set(Number(row.idx), {
+        end: num(end.get(1)) * 1000 + Math.floor(num(end.get(2)) / 1e6),
+        reasoning: num(protoFields(fields.get(9)).get(9)),
+      });
+    }
+    agyMetaCache.set(file, { sig, meta });
+    return meta;
+  } catch {
+    return cached?.meta ?? new Map();
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * Mensajes de una conversación. El `idle` se pone tras el último paso de cada turno, salvo el del
+ * turno en curso; se arma en cada sondeo para que ese estado no se quede en la caché.
+ */
+function agyMessages(c: AgyConversation, steps: AgyStep[], meta: Map<number, AgyMeta>, main: boolean): Msg[] {
+  const session = `agy:${c.id}`;
+  const msgs: Msg[] = [];
+  let turnEnd = 0;
+  let turnSeq = 0;
+  // El inicio va truncado al segundo: sin este suelo, la primera petición de un turno pegado al
+  // anterior caería también dentro de aquel y sus tokens contarían dos veces.
+  let floorAt = 0;
+  const close = (): void => {
+    if (main && turnEnd > 0) {
+      msgs.push(emptyMsg(session, turnSeq + 0.5, "idle", turnEnd));
+    }
+  };
+  steps.forEach((step, i) => {
+    if (step.user) {
+      close();
+      floorAt = Math.max(floorAt, turnEnd + 1);
+      turnEnd = 0;
+      if (main) {
+        const msg = emptyMsg(session, step.index, "user", step.at);
+        msg.text = step.text;
+        msgs.push(msg);
+      }
+    }
+    const info = meta.get(step.index);
+    const next = steps[i + 1];
+    // Sin fin en la base, el inicio del paso siguiente, pero nunca el del prompt de otro turno.
+    const end =
+      info && info.end >= step.at && info.end - step.at <= AGY_MAX_STEP_MS
+        ? info.end
+        : next && !next.user
+          ? next.at
+          : undefined;
+    turnEnd = Math.max(turnEnd, end ?? step.at);
+    turnSeq = step.index;
+    if (step.model) {
+      const msg = emptyMsg(session, step.index, "assistant", Math.max(step.at, floorAt));
+      msg.completed = end === undefined ? undefined : Math.max(end, msg.created);
+      turnEnd = Math.max(turnEnd, msg.created);
+      msg.agent = main ? AGY_LANE : c.agent || "(subagente)";
+      msg.provider = "google";
+      msg.model = step.name;
+      // La entrada no incluye la caché; la salida sí incluye el razonamiento.
+      const reasoning = Math.min(step.output, info?.reasoning ?? 0);
+      setTokens(msg, step.input, step.output - reasoning, reasoning, step.cacheRead, 0);
+      msgs.push(msg);
+    }
+  });
+  if (!c.running && !c.waiting) {
+    close();
+  }
+  return msgs;
+}
+
+export function scanAgyPrompts(options: PromptBuildOptions): PromptScanResult {
+  const home = path.join(os.homedir(), ".gemini", "antigravity-cli");
+  const floor = options.since - LOOKBACK_MS;
+  const byId = new Map(agyConversations().filter((c) => AGY_UUID.test(c.id)).map((c) => [c.id, c]));
+  const childrenOf = new Map<string, AgyConversation[]>();
+  for (const c of byId.values()) {
+    const list = childrenOf.get(c.parent) ?? [];
+    list.push(c);
+    childrenOf.set(c.parent, list);
+  }
+  // Desde cada conversación reciente se sube a su raíz: una hija reciente arrastra a la suya.
+  const recentRoots = new Set<AgyConversation>();
+  for (const recent of byId.values()) {
+    if (recent.updated < floor) {
+      continue;
+    }
+    let c: AgyConversation | undefined = recent;
+    const visited = new Set<string>();
+    while (c?.parent && !visited.has(c.id)) {
+      visited.add(c.id);
+      c = byId.get(c.parent);
+    }
+    if (c && !c.parent && isSamePath(c.dir, options.project)) {
+      recentRoots.add(c);
+    }
+  }
+  const seen = new Set<string>();
+  const roots = [...recentRoots].map((root) => {
+    const files: Array<{ session: string; msgs: Msg[] }> = [];
+    const tree = [root];
+    // Sin ciclos: se parte de una raíz y cada conversación tiene un solo padre.
+    for (let i = 0; i < tree.length; i++) {
+      const c = tree[i];
+      tree.push(...(childrenOf.get(c.id) ?? []));
+      const transcript = path.join(home, "brain", c.id, ".system_generated", "logs", "transcript.jsonl");
+      const db = path.join(home, "conversations", `${c.id}.db`);
+      seen.add(transcript).add(db);
+      files.push({ session: `agy:${c.id}`, msgs: agyMessages(c, agySteps(transcript), agyMeta(db), c === root) });
+    }
+    return { root: `agy:${root.id}`, files };
+  });
+  for (const cache of [agyStepCache, agyMetaCache]) {
+    for (const file of cache.keys()) {
+      if (!seen.has(file)) {
+        cache.delete(file);
+      }
+    }
+  }
+  return assemble(roots, floor, options);
 }

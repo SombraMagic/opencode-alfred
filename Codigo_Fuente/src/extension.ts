@@ -168,9 +168,11 @@ import {
 import {
   AGY_TIERS,
   type AgyExplorer,
+  type AgyLiveSession,
   agyBusy,
   agyExplorer,
   agyInstructionsFile,
+  agyLiveSessions,
   agyMainModel,
   agyModels,
   agySessionGroups,
@@ -1313,13 +1315,13 @@ export function activate(context: vscode.ExtensionContext): void {
    *
    * Con Claude no hay servidor: se escribe en la consola de su proceso por PID
    * (`injectPrompt`, solo Windows) y se envía con un Enter. Con Codex va a la cola del hilo por
-   * su app-server (ver `sendPromptToCodex`).
+   * su app-server (ver `sendPromptToCodex`). Con agy, por consola como Claude
+   * (`sendPromptToAgyConsole`).
    */
   async function sendPromptToLiveSession(text: string): Promise<string | undefined> {
     if (sessionAgent === "claude") return sendPromptToClaudeConsole(text);
     if (sessionAgent === "codex") return sendPromptToCodex(text);
-    // agy no documenta cómo escribir en una sesión abierta: el dictado cae al portapapeles.
-    if (sessionAgent === "agy") return undefined;
+    if (sessionAgent === "agy") return sendPromptToAgyConsole(text);
     const session = await liveSession();
     if (!session) return undefined;
     await opencodeApi("POST", `/api/session/${encodeURIComponent(session.id)}/prompt`, { text });
@@ -1420,6 +1422,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     const res = await injectPrompt(
       path.join(context.extensionPath, "resources", "inyectar-consola.ps1"),
+      "claude",
       fresca.pid,
       fresca.startedAt,
       text
@@ -1431,6 +1434,55 @@ export function activate(context: vscode.ExtensionContext): void {
       return undefined;
     }
     return etiqueta(session);
+  }
+
+  /**
+   * Prompt a un `agy` vivo por la consola de su proceso, como con Claude. Falla cerrado: solo
+   * con la conversación libre o sin conversación todavía.
+   * undefined = no se ha enviado y el llamador cae al portapapeles.
+   */
+  async function sendPromptToAgyConsole(text: string): Promise<string | undefined> {
+    if (process.platform !== "win32") return undefined;
+    const live = agyLiveSessions(projectRoot());
+    if (live.length === 0) return undefined;
+    const resto = " El prompt queda en el portapapeles.";
+    let session: AgyLiveSession = live[0];
+    if (live.length > 1) {
+      const estados = { libre: "libre", trabajando: "trabajando", espera: "espera respuesta", desconocido: "—" };
+      const picked = await vscode.window.showQuickPick(
+        live.map((s) => ({ label: s.title, description: `pid ${s.pid} · ${estados[s.state]}`, session: s })),
+        { title: "SESIÓN", placeHolder: "¿En qué sesión de Antigravity?" }
+      );
+      if (!picked) return undefined;
+      session = picked.session;
+    }
+    // Se relee justo antes: la conversación o su estado pueden haber cambiado.
+    const fresca = agyLiveSessions(projectRoot()).find(
+      (s) => s.pid === session.pid && s.startedAt === session.startedAt
+    );
+    if (fresca?.state !== "libre") {
+      const motivo = !fresca
+        ? "La sesión de Antigravity ya no está activa."
+        : fresca.state === "espera"
+          ? "Antigravity tiene un diálogo abierto: contéstalo en su terminal."
+          : fresca.state === "trabajando"
+            ? "Antigravity está trabajando."
+            : "No se puede confirmar que Antigravity esté libre para recibir texto.";
+      void vscode.window.showWarningMessage(motivo + resto);
+      return undefined;
+    }
+    const res = await injectPrompt(
+      path.join(context.extensionPath, "resources", "inyectar-consola.ps1"),
+      "agy",
+      fresca.pid,
+      fresca.startedAt,
+      text
+    );
+    if (!res.ok) {
+      void vscode.window.showWarningMessage(`No se pudo enviar a Antigravity: ${res.error}` + resto);
+      return undefined;
+    }
+    return fresca.title;
   }
 
   /** Sesiones con ejecución en marcha según `/api/session/active`; vacío si no responde. */

@@ -4,7 +4,7 @@
  * (viven en el almacén del sistema). Sin `vscode`.
  */
 import { execFile } from "child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from "fs";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -203,19 +203,20 @@ const COLUMNS = [
   "non_top_level", "app_data_dir",
 ];
 
-interface Conversation {
+export interface AgyConversation {
   id: string;
   title: string;
   dir: string;
   updated: number;
   running: boolean;
   waiting: boolean;
-  child: boolean;
+  /** Conversación que la lanzó; "" si es raíz. */
+  parent: string;
   agent: string;
   topLevel: boolean;
 }
 
-function toConversation(row: Record<string, unknown>): Conversation | undefined {
+function toConversation(row: Record<string, unknown>): AgyConversation | undefined {
   const text = (key: string): string => (typeof row[key] === "string" ? (row[key] as string).trim() : "");
   const flag = (key: string): boolean => Number(row[key]) === 1;
   // La base la comparte el editor de escritorio; sin la columna, se da por buena.
@@ -237,16 +238,16 @@ function toConversation(row: Record<string, unknown>): Conversation | undefined 
     updated: Number.isFinite(updated) ? updated : 0,
     running: !killed && (flag("not_fully_idle") || BUSY.includes(text("status"))),
     waiting: !killed && flag("has_waiting_steps"),
-    child: !!(text("parent_conversation_id") || text("spawner_conversation_id")),
+    parent: text("parent_conversation_id") || text("spawner_conversation_id"),
     agent: text("agent_name"),
     topLevel: !flag("non_top_level"),
   };
 }
 
-let conversationCache: { sig: string; rows: Conversation[] } | undefined;
+let conversationCache: { sig: string; rows: AgyConversation[] } | undefined;
 
 /** Lanza si la base existe y no se puede leer. Solo la reabre si cambió ella o su `-wal`. */
-function readConversations(): Conversation[] {
+function readConversations(): AgyConversation[] {
   const file = path.join(geminiHome(), "antigravity-cli", "conversation_summaries.db");
   const stamp = (f: string): string => {
     try {
@@ -268,7 +269,7 @@ function readConversations(): Conversation[] {
     const columns = COLUMNS.filter((c) => present.has(c));
     const rows = (db.prepare(`SELECT ${columns.join(", ")} FROM conversation_summaries`).all() as Record<string, unknown>[])
       .map(toConversation)
-      .filter((c): c is Conversation => !!c);
+      .filter((c): c is AgyConversation => !!c);
     conversationCache = { sig, rows };
     return rows;
   } finally {
@@ -277,7 +278,7 @@ function readConversations(): Conversation[] {
 }
 
 /** Para el sondeo: con la base bloqueada vale lo último leído. */
-function lastConversations(): Conversation[] {
+export function agyConversations(): AgyConversation[] {
   try {
     return readConversations();
   } catch {
@@ -285,14 +286,14 @@ function lastConversations(): Conversation[] {
   }
 }
 
-const recent = (c: Conversation): boolean => Date.now() - c.updated < ACTIVE_WINDOW_MS;
+const recent = (c: AgyConversation): boolean => Date.now() - c.updated < ACTIVE_WINDOW_MS;
 
 /** `GEMINI` es la conversación principal (o un `agy -p`); las hijas, su `agent_name`. */
 export function agyActivity(projectRoot: string | undefined): AgyActivity[] {
   const live = new Map<string, boolean>();
-  for (const c of projectRoot ? lastConversations() : []) {
-    const agent = c.child ? c.agent : "GEMINI";
-    if (!agent || !recent(c) || !(c.running || (!c.child && c.waiting)) || !isSamePath(c.dir, projectRoot!)) continue;
+  for (const c of projectRoot ? agyConversations() : []) {
+    const agent = c.parent ? c.agent : "GEMINI";
+    if (!agent || !recent(c) || !(c.running || (!c.parent && c.waiting)) || !isSamePath(c.dir, projectRoot!)) continue;
     const streaming = c.running && Date.now() - c.updated <= STREAMING_WINDOW_MS;
     live.set(agent, (live.get(agent) ?? false) || streaming);
   }
@@ -307,7 +308,7 @@ const WAITING_WINDOW_MS = 24 * 60 * 60_000;
  * una hija. Ante una base que no se puede leer, ocupado.
  */
 export function agyBusy(dir: string): boolean {
-  let rows: Conversation[];
+  let rows: AgyConversation[];
   try {
     rows = readConversations();
   } catch {
@@ -321,9 +322,120 @@ export function agyBusy(dir: string): boolean {
   );
 }
 
+/* ----------------------------- sesiones vivas ----------------------------- */
+
+/** `trabajando`, `espera` (diálogo abierto) y `desconocido` no admiten que se teclee. */
+export type AgyState = "libre" | "trabajando" | "espera" | "desconocido";
+
+export interface AgyLiveSession {
+  pid: number;
+  /** Arranque del proceso según su log (ms): descarta un PID reciclado. */
+  startedAt: number;
+  conversationId?: string;
+  title: string;
+  state: AgyState;
+}
+
+/** La primera línea del log: `I1230 20:40:53.915104 … with pid 26660`. */
+function logHead(file: string): string {
+  const buffer = Buffer.alloc(512);
+  const fd = openSync(file, "r");
+  try {
+    return buffer.toString("utf8", 0, readSync(fd, buffer, 0, buffer.length, 0)).split("\n")[0];
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Hora local de la primera línea; el año sale del nombre (`cli-AAAAMMDD_…`). */
+function logStart(name: string, head: string): number | undefined {
+  const file = /^cli-(\d{4})(\d\d)\d\d_\d{6}\.log$/.exec(name);
+  const line = /^[IWEF](\d\d)(\d\d) (\d\d):(\d\d):(\d\d)\.(\d{3})/.exec(head);
+  if (!file || !line) return undefined;
+  const [month, day, hour, minute, second, ms] = line.slice(1).map(Number);
+  // Nombre de diciembre y línea de enero: el proceso arrancó sobre la medianoche del 31.
+  const year = Number(file[1]) + (month < Number(file[2]) ? 1 : 0);
+  return new Date(year, month - 1, day, hour, minute, second, ms).getTime();
+}
+
+function conversationState(rows: AgyConversation[], id: string): AgyState {
+  const own = rows.find((c) => c.id === id);
+  if (!own) return "desconocido";
+  if (own.waiting) return "espera";
+  if (own.running) return "trabajando";
+  // Madre, hermanas e hijas comparten terminal: el diálogo de cualquiera de ellas sale ahí.
+  const family = new Set([id]);
+  for (let size = 0; size !== family.size; ) {
+    size = family.size;
+    for (const c of rows) {
+      if (family.has(c.parent)) family.add(c.id);
+      else if (c.parent && family.has(c.id)) family.add(c.parent);
+    }
+  }
+  const others = rows.filter((c) => c.id !== id && family.has(c.id));
+  if (others.some((c) => c.waiting && Date.now() - c.updated < WAITING_WINDOW_MS)) return "espera";
+  return others.some((c) => c.running && recent(c)) ? "trabajando" : "libre";
+}
+
+/**
+ * Los `agy` interactivos vivos de esa carpeta, el más reciente primero, según el log que abre
+ * cada proceso. Lee disco: solo al pulsar ENVIAR, nunca en el sondeo.
+ */
+export function agyLiveSessions(projectRoot: string | undefined): AgyLiveSession[] {
+  if (!projectRoot) return [];
+  const dir = path.join(geminiHome(), "antigravity-cli", "log");
+  let rows: AgyConversation[] | undefined;
+  try {
+    rows = readConversations();
+  } catch {
+    rows = undefined; // Sin base no se sabe si hay un diálogo abierto.
+  }
+  const trusted = readMap(settingsFile()).trustedWorkspaces;
+  const isTrusted = Array.isArray(trusted) && trusted.some((t) => typeof t === "string" && isSamePath(t, projectRoot));
+  const seen = new Set<number>();
+  const out: AgyLiveSession[] = [];
+  // El nombre lleva la hora: de nuevo a viejo, y de un PID repetido solo vale el primero.
+  for (const name of names(dir).reverse()) {
+    try {
+      const file = path.join(dir, name);
+      if (!/^cli-.*\.log$/.test(name)) continue;
+      const head = logHead(file);
+      const pid = Number(/with pid (\d+)/.exec(head)?.[1]);
+      const startedAt = logStart(name, head);
+      if (!pid || !startedAt || seen.has(pid)) continue;
+      seen.add(pid);
+      try {
+        process.kill(pid, 0);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EPERM") continue;
+      }
+      const log = readFileSync(file, "utf8");
+      // Varias carpetas van separadas por espacio: se corta solo delante de otra ruta absoluta.
+      const dirs = /workspaceDirs=\[(.*?)\] appDataDir=/.exec(log)?.[1].split(/ (?=[A-Za-z]:[\\/]|[\\/])/);
+      if (log.includes("Print mode:") || !dirs?.some((d) => isSamePath(d, projectRoot))) continue;
+      const conversationId = [...log.matchAll(/Streaming conversation ([0-9a-f-]{36})/g)].pop()?.[1];
+      out.push({
+        pid,
+        startedAt,
+        conversationId,
+        title: conversationId
+          ? rows?.find((c) => c.id === conversationId)?.title || `conversación ${conversationId.slice(0, 8)}`
+          : "sesión nueva",
+        // Sin conversación en una carpeta sin confiar puede estar el diálogo de confianza.
+        state: conversationId
+          ? rows ? conversationState(rows, conversationId) : "desconocido"
+          : isTrusted ? "libre" : "desconocido",
+      });
+    } catch {
+      continue; // Log borrado o ilegible.
+    }
+  }
+  return out;
+}
+
 /** Proyectos y conversaciones para el panel SESIONES. */
 export function agySessionGroups(): { groups: SessionGroup[]; error?: string } {
-  let rows: Conversation[];
+  let rows: AgyConversation[];
   try {
     rows = readConversations();
   } catch {

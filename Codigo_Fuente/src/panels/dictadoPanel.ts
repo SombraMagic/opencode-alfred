@@ -759,8 +759,8 @@ export class VozDictado {
 
   /**
    * Manda el bloc de notas al terminal activo (donde suele correr el agente). Sin terminal
-   * de VS Code, lo manda a la sesión viva de opencode por el servidor o de Claude por su
-   * consola; si no se puede, copia al portapapeles.
+   * de VS Code, lo manda a la sesión viva de opencode por el servidor, de Codex por su
+   * app-server o de Claude y Antigravity por su consola; si no se puede, copia al portapapeles.
    */
   private async sendPrompt(raw: string) {
     // Las rutas del prompt viajan dentro del texto: espera a que las imágenes

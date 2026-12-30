@@ -1,20 +1,22 @@
 # Inyecta un texto en la consola del proceso ConsolaPid (AttachConsole + WriteConsoleInputW).
 # Lo lanza src/dictado/consola.ts en un proceso aparte: AttachConsole cambia la consola del
 # proceso que llama, y eso no puede hacerse desde el host de la extension.
-# Uso: powershell -File inyectar-consola.ps1 -ConsolaPid <pid> -TextoFile <ruta UTF-8> -StartedAt <ms epoch> [-Enviar]
+# Uso: powershell -File inyectar-consola.ps1 -Agente <claude|agy> -ConsolaPid <pid> -TextoFile <ruta UTF-8> -StartedAt <ms epoch> [-Enviar]
 # El texto es LITERAL: no hay tokens ni mini-lenguaje (un "{ESC}" del usuario son 5 caracteres).
 # Con saltos de linea (o tabuladores) va entre marcadores de pegado ESC[200~ ... ESC[201~, para
 # que el TUI no envie en cada salto; -Enviar manda UN Enter suelto despues. Salida: una linea
 # JSON {ok, error, records, ms}; exit 1 si falla (PID inexistente = "AttachConsole:87").
 param(
+  [Parameter(Mandatory=$true)][ValidateSet('claude', 'agy')][string]$Agente,
   [Parameter(Mandatory=$true)][uint32]$ConsolaPid,
   [Parameter(Mandatory=$true)][string]$TextoFile,
   [Parameter(Mandatory=$true)][int64]$StartedAt,
   [switch]$Enviar
 )
-# El PID sale de un sessions/<pid>.json que puede ser huerfano: si Windows reciclo el PID, el
-# Enter lo ejecutaria otro programa (un cmd, un PowerShell). Se comprueba ANTES de attach que el
-# proceso es claude/node y que arranco cuando dice la sesion (startedAt, tolerancia 5 s).
+# El PID sale de un sessions/<pid>.json (Claude) o de un log (agy) que puede ser huerfano: si
+# Windows reciclo el PID, el Enter lo ejecutaria otro programa (un cmd, un PowerShell). Se
+# comprueba ANTES de attach que el proceso es el del agente (claude/node, o agy) y que arranco
+# cuando dice la sesion (startedAt, tolerancia 5 s).
 function Salir($err) {
   ([ordered]@{ ok = $false; error = $err; records = 0; ms = 0 } | ConvertTo-Json -Compress)
   exit 1
@@ -22,7 +24,8 @@ function Salir($err) {
 if ($StartedAt -le 0) { Salir 'PidNoVerificado:sin-startedAt' }
 try { $proc = Get-Process -Id $ConsolaPid -ErrorAction Stop } catch { $proc = $null }
 if (-not $proc) { Salir 'PidNoVerificado:proceso' }
-if ($proc.ProcessName -notin @('claude', 'node')) { Salir 'PidNoVerificado:nombre' }
+$nombres = if ($Agente -eq 'agy') { @('agy') } else { @('claude', 'node') }
+if ($proc.ProcessName -notin $nombres) { Salir 'PidNoVerificado:nombre' }
 $inicio = $null
 try { $inicio = [DateTimeOffset]::new($proc.StartTime).ToUnixTimeMilliseconds() } catch { Salir 'PidNoVerificado:inicio' }
 if ($null -eq $inicio) { Salir 'PidNoVerificado:inicio' }

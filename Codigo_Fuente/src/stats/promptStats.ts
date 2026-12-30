@@ -12,7 +12,7 @@ import {
   type PromptSegment,
   type PromptStatsSnapshot,
 } from "./promptFlow";
-import { scanClaudePrompts, scanCodexPrompts } from "./promptCli";
+import { scanAgyPrompts, scanClaudePrompts, scanCodexPrompts } from "./promptCli";
 
 /** Máximo de registros guardados en disco (de todos los proyectos). */
 const MAX_SAVED = 500;
@@ -298,8 +298,7 @@ export class PromptStatsService {
 
       // Con la monitorización apagada no se consulta ninguna base ni registro de sesión.
       let scan: PromptScanResult | undefined;
-      // Los registros de Antigravity aún no se leen: con él solo se ve lo guardado.
-      if (this.monitor && options.agent !== "agy") {
+      if (this.monitor) {
         const build = {
           project: options.project,
           since: this.since,
@@ -312,7 +311,9 @@ export class PromptStatsService {
             ? scanClaudePrompts(build)
             : options.agent === "codex"
               ? scanCodexPrompts(build)
-              : scanOpencodePrompts({ ...build, dataDir: opencodeDataDir() });
+              : options.agent === "agy"
+                ? scanAgyPrompts(build)
+                : scanOpencodePrompts({ ...build, dataDir: opencodeDataDir() });
         if (scan.ok) {
           await this.merge(scan.completed);
         }

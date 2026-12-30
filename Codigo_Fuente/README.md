@@ -339,8 +339,8 @@ Antigravity CLI (`agy`) es el sucesor de Gemini CLI y su soporte es inicial: ter
 skills, plugins, instrucciones y permisos; la tarjeta de Límites lee su cuota con `agy usage`.
 También lista sus sesiones guardadas (y las reabre), muestra la actividad en vivo, compacta la
 sesión de la terminal y asigna modelos: a la sesión principal (`GEMINI`) uno de `agy models` y a
-los subagentes un nivel (`flash_lite`, `flash` o `pro`). Todavía no se leen su contexto ni sus
-estadísticas de prompts, y el dictado no se envía a una sesión abierta fuera de VS Code.
+los subagentes un nivel (`flash_lite`, `flash` o `pro`). El dictado llega también a una sesión
+abierta fuera de VS Code, solo en Windows y con la sesión libre. Todavía no se lee su contexto.
 
 ## Dónde escribe
 

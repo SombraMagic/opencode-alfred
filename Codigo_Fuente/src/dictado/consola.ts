@@ -1,11 +1,11 @@
 /**
- * Inyección de un prompt en la consola de un proceso (Claude Code), sin `vscode`.
+ * Inyección de un prompt en la consola de un proceso (Claude Code o Antigravity), sin `vscode`.
  *
- * Claude no tiene servidor al que mandar el texto (opencode sí: `/api/session/<id>/prompt`), así
- * que cuando su terminal vive fuera de VS Code se escribe en la consola del proceso por su PID
+ * Ninguno de los dos tiene servidor al que mandar el texto (opencode sí:
+ * `/api/session/<id>/prompt`), así que cuando su terminal vive fuera de VS Code se escribe en la consola del proceso por su PID
  * (`AttachConsole` + `WriteConsoleInputW`, en `resources/inyectar-consola.ps1`). Solo Windows.
- * Quien llama decide cuándo NO inyectar: con un diálogo abierto (`status: "waiting"`) el Enter
- * final confirmaría la opción seleccionada.
+ * Quien llama decide cuándo NO inyectar: con un diálogo abierto el Enter final confirmaría la
+ * opción seleccionada.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -21,6 +21,10 @@ class ErrorPropio extends Error {}
 
 export type ResultadoInyeccion = { ok: true } | { ok: false; error: string };
 
+/** Qué proceso se espera tras el PID; el script tiene la lista de nombres de cada uno. */
+export type AgenteConsola = "claude" | "agy";
+const NOMBRE: Record<AgenteConsola, string> = { claude: "Claude", agy: "Antigravity" };
+
 /**
  * Quita todos los controles salvo `\n` y `\t`. Sobre todo ESC: con él, el propio texto podría
  * cerrar el pegado entre marcadores (`ESC[201~`) o inyectar secuencias de teclas.
@@ -31,18 +35,18 @@ export function sanearPrompt(text: string): string {
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
 }
 
-function explicar(codigo: string): string {
+function explicar(codigo: string, nombre: string): string {
   const n = Number(codigo.split(":")[1]);
   if (codigo.startsWith("PidNoVerificado")) {
-    return "no se pudo confirmar que ese proceso sea la sesión de Claude (no existe, no hay permiso para leerlo o no coincide).";
+    return `no se pudo confirmar que ese proceso sea la sesión de ${nombre} (no existe, no hay permiso para leerlo o no coincide).`;
   }
   if (n === 5) {
-    return "sin permiso para escribir en esa consola (¿Claude se ejecuta como administrador?).";
+    return `sin permiso para escribir en esa consola (¿${nombre} se ejecuta como administrador?).`;
   }
   if (n === 6 || n === 87) {
-    return "ese proceso de Claude ya no existe.";
+    return `ese proceso de ${nombre} ya no existe.`;
   }
-  return "no se pudo escribir en la consola de Claude.";
+  return `no se pudo escribir en la consola de ${nombre}.`;
 }
 
 function powershellExe(): string {
@@ -53,19 +57,21 @@ function powershellExe(): string {
 /** Escribe `text` en la consola del proceso `pid` y lo envía con un Enter. Nunca registra el texto. */
 export async function injectPrompt(
   scriptPath: string,
+  agente: AgenteConsola,
   pid: number,
   startedAt: number | undefined,
   text: string
 ): Promise<ResultadoInyeccion> {
+  const nombre = NOMBRE[agente];
   if (process.platform !== "win32") {
-    return { ok: false, error: "enviar a la consola de Claude solo funciona en Windows." };
+    return { ok: false, error: `enviar a la consola de ${nombre} solo funciona en Windows.` };
   }
   if (!Number.isInteger(pid) || pid <= 0) {
-    return { ok: false, error: "PID de la sesión de Claude no válido." };
+    return { ok: false, error: `PID de la sesión de ${nombre} no válido.` };
   }
   // Sin el arranque de la sesión no se puede descartar un PID reciclado por otro programa.
   if (!Number.isFinite(startedAt) || (startedAt ?? 0) <= 0) {
-    return { ok: false, error: "la sesión de Claude no trae su hora de arranque." };
+    return { ok: false, error: `la sesión de ${nombre} no trae su hora de arranque.` };
   }
   const limpio = sanearPrompt(text);
   if (!limpio.trim()) {
@@ -88,6 +94,8 @@ export async function injectPrompt(
           "Bypass",
           "-File",
           scriptPath,
+          "-Agente",
+          agente,
           "-ConsolaPid",
           String(pid),
           "-StartedAt",
@@ -102,7 +110,7 @@ export async function injectPrompt(
         (err, stdout) => {
           clearTimeout(timer);
           if (agotado) {
-            reject(new ErrorPropio("tiempo agotado: puede que el prompt se haya escrito sin Enter en Claude; revísalo antes de reenviar."));
+            reject(new ErrorPropio(`tiempo agotado: puede que el prompt se haya escrito sin Enter en ${nombre}; revísalo antes de reenviar.`));
           } else if (stdout?.trim()) {
             resolve(stdout);
           } else {
@@ -131,7 +139,7 @@ export async function injectPrompt(
     } catch {
       return { ok: false, error: "respuesta ilegible del inyector." };
     }
-    return json.ok ? { ok: true } : { ok: false, error: explicar(String(json.error ?? "")) };
+    return json.ok ? { ok: true } : { ok: false, error: explicar(String(json.error ?? ""), nombre) };
   } catch (err) {
     return {
       ok: false,
