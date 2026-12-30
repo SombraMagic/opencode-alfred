@@ -6,6 +6,14 @@ Una entrada por versión publicada. El `.vsix` de cada versión está en
 Las versiones 0.8.3 a 0.8.7 y 0.8.9 a 0.8.11 solo subieron el número para reinstalar el `.vsix`
 con VS Code abierto: no son releases y lo que trajeron está reunido en la 0.8.8 y la 0.8.12.
 
+## [0.10.8] - 2026-12-30
+
+- **Gemini (Antigravity CLI, `agy`): más cobertura**. La tarjeta de Límites muestra su cuota; se listan y reabren sus sesiones, se ve su actividad en vivo, se compacta la sesión de la terminal y se asignan modelos a la sesión principal y a los subagentes. Sigue sin panel de contexto.
+- **Estadísticas de prompts de Gemini**: tokens, razonamiento, duración y subagentes, leídos de sus transcripciones. Los modelos sin tarifa publicada salen sin coste.
+- **Dictado a una consola externa**: ENVIAR llega a un `agy` abierto fuera de VS Code, solo en Windows y con la sesión libre.
+- **Generador de imágenes: Antigravity como cuarto proveedor**, en el panel y en el MCP. Admite hasta 3 referencias, usa la proporción más cercana al tamaño pedido y no reintenta. Cada imagen gasta cuota semanal de `agy` (entre el 1,4 y el 3,5 % en el plan gratuito). En cada ejecución se deniegan comandos, escritura, MCP y lectura de URL; la búsqueda web de `agy` no se puede denegar.
+- **Sin confirmar en VS Code real**: la imagen desde el panel y las demás funciones de Gemini. La imagen por el MCP está probada con la extensión instalada; una referencia, solo llamando al código.
+
 ## [0.10.7] - 2026-12-30
 
 Las versiones 0.10.5 y 0.10.6 fueron paquetes locales de prueba: no se publicaron.

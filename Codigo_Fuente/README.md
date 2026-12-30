@@ -255,8 +255,8 @@ Pestaña central, desde el botón de foto de la vista `Control`. Cuatro motores:
   modelo, pasos, guía, semilla y LoRAs; basta con que `codex --version` responda.
 - **Antigravity**: genera con `agy` (oculto, con comandos, escritura, MCP y lectura de URL denegados
   en esa ejecución; su búsqueda web no se puede denegar) y copia la imagen al historial. Ajusta el tamaño a la proporción más cercana y
-  admite 3 referencias. Cada imagen gasta cuota semanal de `agy` (en torno al 3 % en el plan
-  gratuito).
+  admite 3 referencias. Cada imagen gasta cuota semanal de `agy` (entre el 1,4 y el 3,5 % en el
+  plan gratuito).
 - **Referencias**: hasta 4 imágenes bajo el historial (arrastra desde él; quita con ✕ o
   arrastrando fuera). ComfyUI usa la primera como imagen de partida, OpenAI las manda a
   `/images/edits`, Codex las adjunta y Antigravity usa las 3 primeras. El MCP las comparte con `imagen_referencias`.
@@ -313,8 +313,8 @@ Abre ficheros `.blend` como pestaña de editor: doble clic en el Explorador o
 - **Prompts**: lista estrecha multiselección con borrado por prompt y el agregado de la
   selección (prompts, trabajo, tokens, coste y agentes). La línea de tiempo va concatenada,
   sin huecos, agrupada por agente, con barras de tokens y de coste por agente; cada prompt
-  guarda su duración, tokens y coste (real o estimado y marcado). Solo opencode, y solo con
-  `MONITORIZAR` encendido; el historial se guarda en el almacén global de la extensión.
+  guarda su duración, tokens y coste (real o estimado y marcado). Lee las del agente de sesión
+  (opencode, Claude Code, Codex o Antigravity), y solo con `MONITORIZAR` encendido; el historial se guarda en el almacén global de la extensión.
 
 ### Conectores y asignación de modelos
 
