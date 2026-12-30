@@ -6,6 +6,11 @@ Una entrada por versión publicada. El `.vsix` de cada versión está en
 Las versiones 0.8.3 a 0.8.7 y 0.8.9 a 0.8.11 solo subieron el número para reinstalar el `.vsix`
 con VS Code abierto: no son releases y lo que trajeron está reunido en la 0.8.8 y la 0.8.12.
 
+## [Sin publicar]
+
+- **Antigravity CLI (Gemini) como cuarto agente de sesión**. Si `agy` está instalado, el selector permite abrir su terminal, ver y crear agentes, encender y apagar MCP y plugins, ver skills, editar sus instrucciones y aceptar permisos. El MCP de Alfred también se instala en él. Todavía sin sesiones, contexto, cuota, estadísticas de prompts, asignación de modelos ni envío directo del dictado.
+- **Tipos**. Corregidos dos errores de `typecheck` en ComfyUI y Codex.
+
 ## [0.10.4] - 2026-12-30
 
 - **Tu configuración ya no se sobrescribe tras un fallo de lectura**. Si Alfred no puede leer un fichero de configuración de opencode o Claude, o su JSON está roto, avisa y no escribe; antes podía reemplazarlo entero por uno casi vacío. Afecta a los interruptores de MCP, skills y plugins, a auto-aceptar, a los conectores y a Ollama. Al eliminar un conector, avisa si no pudo leer alguna configuración. Los ficheros guardados con BOM se aceptan al escribir. Los errores de disco se han probado simulados, no en VS Code real.

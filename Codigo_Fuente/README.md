@@ -325,7 +325,7 @@ Abre ficheros `.blend` como pestaña de editor: doble clic en el Explorador o
   clic para renombrar, `×` para borrar, `+` para duplicar la activa). El buscador de modelos
   vive en la fila del título MODELOS.
 
-## Los tres proveedores
+## Los cuatro proveedores
 
 El selector del mando decide qué config lee y escribe la extensión:
 
@@ -334,6 +334,11 @@ El selector del mando decide qué config lee y escribe la extensión:
 | opencode | `~/.config/opencode/agent` y `.opencode/agent` | `opencode.json(c)` | sí (conmutables) | sí |
 | Claude Code | `~/.claude/agents` y `.claude/agents` | `.mcp.json`, usuario y locales | solo lectura | `enabledPlugins` |
 | Codex | `config.toml` | `[mcp_servers.*]` | API de Codex | `[plugins.*]` |
+| Antigravity (Gemini) | `~/.gemini/config/agents` y `.agents/agents` | `mcp_config.json` | solo lectura | `~/.gemini/config/config.json` |
+
+Antigravity CLI (`agy`) es el sucesor de Gemini CLI y su soporte es inicial: terminal, agentes, MCP,
+skills, plugins, instrucciones y permisos. Todavía no se leen sus sesiones, contexto, cuota ni
+estadísticas de prompts, y no se le asignan modelos ni se le envía el dictado directamente.
 
 ## Dónde escribe
 

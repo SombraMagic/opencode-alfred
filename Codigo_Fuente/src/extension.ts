@@ -165,6 +165,14 @@ import {
   claudeSessionGroups,
 } from "./providers/claude";
 import {
+  type AgyExplorer,
+  agyExplorer,
+  agyInstructionsFile,
+  createAgyAgent,
+  setAgyAutoAccept,
+  setAgyItem,
+} from "./providers/agy";
+import {
   type CodexExplorer,
   codexContext,
   codexExplorer,
@@ -196,7 +204,7 @@ let dictado: VozDictado | undefined;
 let radarService: RadarService | undefined;
 
 /** CLIs que puede lanzar el botón de sesión, en el orden del selector. */
-const SESSION_AGENTS = ["opencode", "claude", "codex"] as const;
+const SESSION_AGENTS = ["opencode", "claude", "codex", "agy"] as const;
 type SessionAgent = (typeof SESSION_AGENTS)[number];
 const SESSION_AGENT_KEY = "opencodeAgents.sessionAgent";
 
@@ -350,8 +358,8 @@ export function activate(context: vscode.ExtensionContext): void {
     if (prefix === "opencode") {
       return "opencode";
     }
-    if (prefix === "codex") {
-      return "codex";
+    if (prefix === "codex" || prefix === "agy") {
+      return prefix;
     }
     if (
       prefix === "claude" ||
@@ -1289,6 +1297,8 @@ export function activate(context: vscode.ExtensionContext): void {
   async function sendPromptToLiveSession(text: string): Promise<string | undefined> {
     if (sessionAgent === "claude") return sendPromptToClaudeConsole(text);
     if (sessionAgent === "codex") return sendPromptToCodex(text);
+    // agy no documenta cómo escribir en una sesión abierta: el dictado cae al portapapeles.
+    if (sessionAgent === "agy") return undefined;
     const session = await liveSession();
     if (!session) return undefined;
     await opencodeApi("POST", `/api/session/${encodeURIComponent(session.id)}/prompt`, { text });
@@ -1439,6 +1449,10 @@ export function activate(context: vscode.ExtensionContext): void {
       }
       return;
     }
+    if (sessionAgent === "agy") {
+      void vscode.window.showWarningMessage("Compactar desde Alfred todavía no está disponible con Antigravity.");
+      return;
+    }
     if (sessionAgent !== "opencode") {
       // En Claude `/compact` es un comando del TUI y no hay API local: se escribe en su terminal.
       const terminal = claudeTerminal();
@@ -1523,6 +1537,19 @@ export function activate(context: vscode.ExtensionContext): void {
         // Codex tampoco: sus rollouts solo traen tokens.
         totals: { tokens: codex.tokens.total, workMs: 0, cost: 0, working: codex.activity.length },
         autoAccept: codex.autoAccept,
+        sessionAgent,
+        sessionAgents: availableAgents,
+        menteLocal: menteLocalOn,
+        imageShare: imageShareOn,
+      };
+    }
+    if (sessionAgent === "agy") {
+      const agy: AgyExplorer = agyExplorer(projectRoot());
+      return {
+        hasProject: !!projectRoot(),
+        ...agy,
+        // shortcut: sin actividad ni tokens, hasta conocer el formato de sus conversaciones.
+        totals: { tokens: 0, workMs: 0, cost: 0, working: 0 },
         sessionAgent,
         sessionAgents: availableAgents,
         menteLocal: menteLocalOn,
@@ -2069,6 +2096,10 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   async function openAssignPanel(): Promise<void> {
+    if (sessionAgent === "agy") {
+      void vscode.window.showWarningMessage("Asignar modelos todavía no está disponible con Antigravity.");
+      return;
+    }
     if (sessionAgent === "claude") {
       // Sin opencode no hay catálogo: quedan los alias y los modelos en uso.
       claudeCatalog = (await loadRegistry().catch(() => undefined))?.anthropic?.models;
@@ -3148,7 +3179,18 @@ export function activate(context: vscode.ExtensionContext): void {
     if (sessionAgent !== "opencode") {
       // La BD que mide StatsService es la de opencode: con otro agente no se paga ese escaneo.
       contextView.update(
-        sessionAgent === "claude" ? claudeContext(projectRoot()) : codexContext(projectRoot())
+        sessionAgent === "claude"
+          ? claudeContext(projectRoot())
+          : sessionAgent === "codex"
+            ? codexContext(projectRoot())
+            : {
+                ok: false,
+                error: "El contexto de Antigravity todavía no se mide.",
+                used: 0,
+                limit: 0,
+                slices: [],
+                scannedAt: Date.now(),
+              }
       );
       // Claude y Codex sacan las tarjetas de la misma pasada que alimenta el explorador:
       // actividad y color por nombre sin duplicar lecturas.
@@ -3298,7 +3340,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }
     return (name) => {
-      if (name === "CLAUDE" || name === "CODEX") {
+      if (name === "CLAUDE" || name === "CODEX" || name === "GEMINI") {
         return PROMPT_FALLBACK_COLORS.primary;
       }
       if (hexOf.has(name)) {
@@ -3649,20 +3691,21 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   /**
-   * Abre las instrucciones que carga Claude o Codex en el scope pedido. En proyecto, si no hay
+   * Abre las instrucciones que carga Claude, Codex o Antigravity en el scope pedido. En proyecto, si no hay
    * ninguna se ofrece crearlas; no se escribe a la fuerza. En global se mantiene la creación
    * silenciosa de siempre.
    */
-  async function openCliInstructions(agent: "claude" | "codex", scope: Scope): Promise<void> {
+  async function openCliInstructions(agent: "claude" | "codex" | "agy", scope: Scope): Promise<void> {
     const name = agent === "claude" ? "CLAUDE.md" : "AGENTS.md";
     if (scope === "project" && !projectRoot()) {
       void vscode.window.showWarningMessage(`Abre una carpeta de proyecto para editar su ${name}.`);
       return;
     }
-    const file = (agent === "claude" ? claudeInstructionsFile : codexInstructionsFile)(
-      scope,
-      projectRoot()
-    );
+    const file = {
+      claude: claudeInstructionsFile,
+      codex: codexInstructionsFile,
+      agy: agyInstructionsFile,
+    }[agent](scope, projectRoot());
     if (existsSync(file)) {
       await openFile(file);
       return;
@@ -4033,12 +4076,125 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }
 
+  /** Acciones del Explorador con Antigravity. Mismo contrato que `handleCodexAction`. */
+  async function handleAgyAction(action: ExplorerAction): Promise<boolean> {
+    switch (action.type) {
+      case "editAgent": {
+        if (action.scope === "builtin") {
+          // La fila GEMINI es la sesión principal: su fichero son las instrucciones.
+          await openCliInstructions("agy", projectRoot() ? "project" : "global");
+          return true;
+        }
+        const file = agyExplorer(projectRoot()).agents[action.scope].find(
+          (a) => a.name === action.name
+        )?.filePath;
+        if (file) {
+          await openFile(file);
+        } else {
+          void vscode.window.showWarningMessage("No encuentro el fichero de ese agente de Antigravity.");
+        }
+        return true;
+      }
+
+      case "createAgent": {
+        const name = await vscode.window.showInputBox({
+          prompt: "Nombre del agente de Antigravity",
+          placeHolder: "mi-agente",
+          validateInput: (v) =>
+            /^[a-z0-9][a-z0-9_-]*$/.test(v) ? undefined : "Minúsculas, números, guion y guion bajo",
+        });
+        if (!name) {
+          return true;
+        }
+        let scope: Scope = "global";
+        if (projectRoot()) {
+          const picked = await vscode.window.showQuickPick(
+            [
+              { label: "Proyecto", description: ".agents/agents (solo este proyecto)", scope: "project" as const },
+              { label: "Usuario", description: "~/.gemini/config/agents (global)", scope: "global" as const },
+            ],
+            { title: "Scope", placeHolder: "¿Dónde se crea el agente?" }
+          );
+          if (!picked) {
+            return true;
+          }
+          scope = picked.scope;
+        }
+        try {
+          await openFile(await createAgyAgent(scope, name, projectRoot()));
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `No se pudo crear el agente: ${err instanceof Error ? err.message : String(err)}`
+          );
+          return true;
+        }
+        refresh();
+        return true;
+      }
+
+      case "toggleMcp":
+      case "togglePlugin": {
+        const isMcp = action.type === "toggleMcp";
+        const agy = agyExplorer(projectRoot());
+        const item = (isMcp ? agy.mcp : agy.plugins).find(
+          (i) => i.name === action.name && i.scope === action.scope
+        );
+        if (!item) {
+          void vscode.window.showWarningMessage(
+            `No encuentro ese ${isMcp ? "servidor MCP" : "plugin"} en la configuración de Antigravity.`
+          );
+          return true;
+        }
+        try {
+          await setAgyItem(isMcp ? "mcp" : "plugin", item, !item.enabled);
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `No se pudo actualizar: ${err instanceof Error ? err.message : String(err)}`
+          );
+        }
+        refresh();
+        return true;
+      }
+
+      case "toggleSkill":
+        void vscode.window.showWarningMessage("Antigravity no permite apagar una skill suelta.");
+        return true;
+
+      case "addPlugin":
+        void vscode.window.showWarningMessage(
+          "Los plugins de Antigravity se instalan en su terminal: agy plugin install <nombre>."
+        );
+        return true;
+
+      case "setAutoAccept":
+        try {
+          await setAgyAutoAccept(action.on);
+        } catch (err) {
+          void vscode.window.showErrorMessage(
+            `No se pudo cambiar los permisos: ${err instanceof Error ? err.message : String(err)}`
+          );
+          return true;
+        }
+        refresh();
+        return true;
+
+      case "editInstructions":
+        await openCliInstructions("agy", action.scope);
+        return true;
+
+      default:
+        return false;
+    }
+  }
+
   async function handleAction(action: ExplorerAction): Promise<void> {
     if (sessionAgent !== "opencode") {
       const handled =
         sessionAgent === "claude"
           ? await handleClaudeAction(action)
-          : await handleCodexAction(action);
+          : sessionAgent === "codex"
+            ? await handleCodexAction(action)
+            : await handleAgyAction(action);
       if (handled) {
         return;
       }
@@ -4082,16 +4238,23 @@ export function activate(context: vscode.ExtensionContext): void {
           terminal.show();
           terminal.sendText(sessionAgent);
         }
+        // shortcut: sin árbol de sesiones de agy, hasta conocer dónde guarda sus conversaciones.
+        if (sessionAgent === "agy") {
+          return;
+        }
         // El árbol de sesiones, a la derecha de la terminal recién abierta.
         // El panel es singleton: el agente se mira al llamar, no al abrir.
         SessionsPanel.open(context, {
           load: (id, dir, title) =>
-            ({ opencode: openOpencodeSession, claude: openClaudeSession, codex: openCodexSession })[
+            ({ opencode: openOpencodeSession, claude: openClaudeSession, codex: openCodexSession, agy: () => {} })[
               sessionAgent
             ](id, dir, title),
           request: async () => {
             if (sessionAgent === "codex") {
               return codexSessionGroups();
+            }
+            if (sessionAgent === "agy") {
+              return { groups: [], error: "Las sesiones de Antigravity todavía no se listan: usa /resume en su terminal." };
             }
             return sessionAgent === "claude" ? claudeSessionGroups() : sessionGroups();
           },

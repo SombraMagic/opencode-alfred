@@ -4,7 +4,7 @@
  * Detecta qué agentes hay en el equipo, da de alta el servidor donde falte y
  * lo enciende o apaga. En opencode y Claude Code usa su CLI (en el JSON de
  * Claude Code viven credenciales: nunca se escribe a mano); en Codex, la API de su
- * app-server; en Claude Desktop y Cursor, su JSON de configuración MCP.
+ * app-server; en Claude Desktop, Cursor y Antigravity, su JSON de configuración MCP.
  */
 import type * as vscode from "vscode";
 import { execFile } from "node:child_process";
@@ -19,6 +19,7 @@ import {
   type McpServer,
 } from "../agents/catalog";
 import { desktopCodex, resolveCommand } from "../agents/executable";
+import { agyMcpFile } from "../providers/agy";
 import { codexConfigFile, setCodexItem } from "../providers/codex";
 import { codexCall } from "../providers/codexServer";
 import { findTable, getValue } from "../providers/toml";
@@ -29,7 +30,7 @@ export const MCP_NAME = "mcp_alfred";
 /** Clave en `globalState`: la persona apagó el MCP a mano. */
 export const MCP_OFF_KEY = "opencodeAgents.mcpOff";
 
-export type McpAgentId = "opencode" | "claude-code" | "claude-desktop" | "cursor" | "codex";
+export type McpAgentId = "opencode" | "claude-code" | "claude-desktop" | "cursor" | "codex" | "agy";
 
 export interface McpAgentState {
   id: McpAgentId;
@@ -53,6 +54,7 @@ const LABELS: Record<McpAgentId, string> = {
   "claude-desktop": "Claude Desktop",
   cursor: "Cursor",
   codex: "Codex",
+  agy: "Antigravity",
 };
 
 /**
@@ -136,8 +138,8 @@ function claudeCodePath(): string {
 
 /** Agentes presentes de verdad en el equipo. */
 async function presentAgents(): Promise<McpAgentId[]> {
-  const [opencode, claude, codex] = await Promise.all(
-    ["opencode", "claude", "codex"].map(hasCommand),
+  const [opencode, claude, codex, agy] = await Promise.all(
+    ["opencode", "claude", "codex", "agy"].map(hasCommand),
   );
   const present: McpAgentId[] = [];
   if (opencode) present.push("opencode");
@@ -145,6 +147,7 @@ async function presentAgents(): Promise<McpAgentId[]> {
   if (existsSync(claudeDesktopPath())) present.push("claude-desktop");
   if (existsSync(join(homedir(), ".cursor"))) present.push("cursor");
   if (codex || desktopCodex()) present.push("codex");
+  if (agy) present.push("agy");
   return present;
 }
 
@@ -232,7 +235,7 @@ async function stateOf(
     id === "codex"
       ? readCodexEntry(script)
       : readJsonEntry(
-          id === "claude-code" ? claudeCodePath() : id === "claude-desktop" ? claudeDesktopPath() : cursorPath(),
+          id === "claude-code" ? claudeCodePath() : jsonPathOf(id),
           script,
         );
   return { installed: entry.installed, enabled: entry.installed && !entry.disabled, stale: entry.stale };
@@ -376,8 +379,9 @@ function removeJsonEntry(path: string): void {
   if (next !== text) writeAtomic(path, next);
 }
 
-/** Ruta del JSON de un agente sin CLI. */
+/** Ruta del JSON de un agente que se configura por fichero. */
 function jsonPathOf(id: McpAgentId): string {
+  if (id === "agy") return agyMcpFile();
   return id === "claude-desktop" ? claudeDesktopPath() : cursorPath();
 }
 

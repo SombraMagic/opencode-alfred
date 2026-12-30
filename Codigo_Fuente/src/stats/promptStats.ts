@@ -285,7 +285,7 @@ export class PromptStatsService {
   collect(options: {
     project: string | undefined;
     /** Agente de sesión: decide de qué registros salen los prompts. */
-    agent: "opencode" | "claude" | "codex";
+    agent: "opencode" | "claude" | "codex" | "agy";
     colorOf(agent: string): string | undefined;
     now?: number;
   }): Promise<PromptStatsSnapshot> {
@@ -298,7 +298,8 @@ export class PromptStatsService {
 
       // Con la monitorización apagada no se consulta ninguna base ni registro de sesión.
       let scan: PromptScanResult | undefined;
-      if (this.monitor) {
+      // Los registros de Antigravity aún no se leen: con él solo se ve lo guardado.
+      if (this.monitor && options.agent !== "agy") {
         const build = {
           project: options.project,
           since: this.since,

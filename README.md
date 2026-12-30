@@ -113,6 +113,7 @@ formato que el CLI espera, sin pisar comentarios ni claves que no gestiona la ex
 | `AGENTS.md` global y de proyecto | Instrucciones |
 | `~/.claude/agents`, `.claude/agents`, `.claude/settings.local.json`, `.mcp.json` | Solo si usas Claude Code (experimental) |
 | `config.toml` de Codex | Solo si usas Codex (experimental) |
+| `~/.gemini/config`, `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/AGENTS.md`, `.agents/` | Solo si usas Antigravity CLI, el sucesor de Gemini CLI (inicial) |
 | `%APPDATA%\voz\config.json` | Ajustes de voz para que el MCP los vea |
 | `%APPDATA%\voz\todo.json` | Lista TO_DO compartida por el panel, el dictado y el MCP `mcp_alfred` |
 | `<raíz>/.alfred/adjuntos` | Adjuntos del dictado; sin proyecto, en el almacenamiento global |

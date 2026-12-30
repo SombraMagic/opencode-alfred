@@ -53,6 +53,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   "github-copilot": "GitHub Copilot",
   claude: "Claude",
   codex: "Codex",
+  agy: "Antigravity",
 };
 
 const resultCache = new Map<string, { at: number; value: ProviderLimits }>();
@@ -1585,6 +1586,8 @@ async function limitsFor(
         return await claudeLimits(now);
       case "codex":
         return await codexLimits(now);
+      case "agy":
+        throw new Error("La cuota de Antigravity todavía no se lee aquí: usa /usage en su terminal.");
       default:
         throw new Error(`Sin adaptador de límites para «${id}».`);
     }

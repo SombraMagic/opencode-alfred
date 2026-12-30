@@ -32,9 +32,9 @@
   // subagente): el botón ❯ fallaría siempre, así que no se pinta en sus filas.
   const NO_ACTIVABLES = new Set(["explore", "general"]);
 
-  // Fichero de instrucciones que abre cada botón del mando: opencode y Codex escriben
-  // AGENTS.md, Claude CLAUDE.md. Un proveedor desconocido cae al de opencode.
-  const AGENT_FILE = { opencode: "AGENTS.md", codex: "AGENTS.md", claude: "CLAUDE.md" };
+  // Fichero de instrucciones que abre cada botón del mando: opencode, Codex y Antigravity
+  // escriben AGENTS.md, Claude CLAUDE.md. Un proveedor desconocido cae al de opencode.
+  const AGENT_FILE = { opencode: "AGENTS.md", codex: "AGENTS.md", agy: "AGENTS.md", claude: "CLAUDE.md" };
 
   // Solo opencode sabe activar un agente en su sesión viva: el botón de activar depende de esto.
   // Lo fija `renderAgents` en cada render, antes de pintar las filas.
