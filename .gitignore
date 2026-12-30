@@ -13,6 +13,8 @@ dist/
 .vscode/
 .opencode/
 .claude/
+.codex/
+.agents/
 AGENTS.md
 CLAUDE.md
 MEMORY.md
