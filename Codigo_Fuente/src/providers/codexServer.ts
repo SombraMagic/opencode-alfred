@@ -115,7 +115,7 @@ async function withCodex<T>(daemon: boolean, work: (call: Call) => Promise<T>): 
   let send: (text: string) => void;
   try {
     if (daemon) {
-      const stream = Duplex.from({ readable: child.stdout, writable: child.stdin });
+      const stream = Duplex.from({ readable: child.stdout, writable: child.stdin } as never);
       stream.on("error", fail);
       // `ws` espera un socket: se le dan los métodos que un Duplex no tiene.
       const fake = stream as unknown as Record<string, () => Duplex>;

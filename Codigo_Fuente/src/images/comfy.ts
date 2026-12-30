@@ -210,7 +210,7 @@ function buildWorkflow(req: ComfyGenerateRequest, uploaded?: string): Workflow {
 /** Sube la imagen de partida y devuelve el nombre con el que la verá `LoadImage`. */
 async function uploadSource(base: string, bytes: Buffer): Promise<string> {
   const form = new FormData();
-  form.append("image", new Blob([bytes], { type: "image/png" }), "alfred-origen.png");
+  form.append("image", new Blob([new Uint8Array(bytes)], { type: "image/png" }), "alfred-origen.png");
   form.append("overwrite", "true");
   const res = await talk(`${base}/upload/image`, { method: "POST", body: form }, SHORT_TIMEOUT_MS);
   const data = await readJson<{ name?: unknown; subfolder?: unknown }>(
