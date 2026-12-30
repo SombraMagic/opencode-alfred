@@ -4,12 +4,13 @@
  * Sin `vscode`: el host le pasa lo leído de `globalState`/`secrets`.
  */
 import { catalog, generate as generateComfy } from "./comfy";
-import { generateCodex } from "./codex";
+import { CLI_IMAGE, isCliProvider } from "./agy";
+import type { CliProvider } from "./agy";
 import { generateImage } from "./openai";
 import { savePng } from "./share";
 
 export interface ImageSettingsInput {
-  provider: "comfyui" | "openai" | "codex";
+  provider: "comfyui" | "openai" | CliProvider;
   url: string;
   port: number;
   openaiUrl: string;
@@ -56,8 +57,8 @@ export async function generateWithSettings(
     throw new Error(`El prompt está vacío o pasa de ${MAX_PROMPT} caracteres.`);
   }
   const { prefs } = settings;
-  if (settings.provider === "codex") {
-    const result = await generateCodex({
+  if (isCliProvider(settings.provider)) {
+    const result = await CLI_IMAGE[settings.provider].generate({
       prompt: text,
       width: sanitizeSide(prefs.width),
       height: sanitizeSide(prefs.height),

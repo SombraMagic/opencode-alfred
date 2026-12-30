@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { catalog, generate } from "../images/comfy";
-import { generateCodex } from "../images/codex";
+import { CLI_IMAGE, isCliProvider } from "../images/agy";
 import { generateImage } from "../images/openai";
 import { importRef, MAX_REFS, readRefs, writeRefs } from "../images/refs";
 import {
@@ -32,14 +32,14 @@ export const IMAGE_TOOLS = [
   {
     name: "generar_imagen",
     description:
-      "Genera una imagen con el generador que la persona compartió (ComfyUI, OpenAI o Codex) y la guarda en su carpeta de imágenes. Si hay imágenes de referencia en el contenedor (ver `imagen_referencias`), las usa: OpenAI y Codex las reciben todas; ComfyUI solo la primera, como imagen de partida. Solo funciona mientras esté compartido: si no, devuelve un aviso y no genera nada.",
+      "Genera una imagen con el generador que la persona compartió (ComfyUI, OpenAI, Codex o Antigravity) y la guarda en su carpeta de imágenes. Si hay imágenes de referencia en el contenedor (ver `imagen_referencias`), las usa: OpenAI y Codex las reciben todas; Antigravity solo las 3 primeras; ComfyUI solo la primera, como imagen de partida. Antigravity ajusta el tamaño a una proporción fija y gasta cuota semanal de la persona: no repitas el disparo sin que lo pida. Solo funciona mientras esté compartido: si no, devuelve un aviso y no genera nada.",
     inputSchema: {
       type: "object",
       properties: {
         prompt: { type: "string", description: "Qué se quiere ver. Obligatorio." },
         negative: {
           type: "string",
-          description: "Lo que no debe salir. Solo lo usa ComfyUI; con Codex se añade al prompt como «evitar: …».",
+          description: "Lo que no debe salir. Solo lo usa ComfyUI; con Codex y Antigravity se añade al prompt como «evitar: …».",
         },
         width: {
           type: "integer",
@@ -136,15 +136,15 @@ async function generarImagen(args: Record<string, unknown>): Promise<string> {
       if (references.length > 1) {
         note = "ComfyUI solo usa la primera referencia; se ignoraron las demás.";
       }
-    } else if (share.provider === "codex") {
-      bytes = (
-        await generateCodex({
-          prompt: negative ? `${prompt}\nEvitar: ${negative}` : prompt,
-          width,
-          height,
-          references,
-        })
-      ).bytes;
+    } else if (isCliProvider(share.provider)) {
+      const result = await CLI_IMAGE[share.provider].generate({
+        prompt: negative ? `${prompt}\nEvitar: ${negative}` : prompt,
+        width,
+        height,
+        references,
+      });
+      bytes = result.bytes;
+      note = result.note ?? "";
     } else {
       const model = share.model || DEFAULT_OPENAI_MODEL;
       const result = await generateImage({
@@ -209,7 +209,7 @@ async function consultarEstado(): Promise<string> {
   if (!status.ok) {
     return `OFF — ${status.detail}`;
   }
-  return `ON — ${status.detail} · modelo ${share.model || "automático"}`;
+  return `ON — ${status.detail} · modelo ${(!isCliProvider(share.provider) && share.model) || "automático"}`;
 }
 
 const IMAGE_CALLS: Record<string, (args: Record<string, unknown>) => Promise<string>> = {

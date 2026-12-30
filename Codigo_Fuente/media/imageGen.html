@@ -23,6 +23,7 @@
           <option value="comfyui">ComfyUI</option>
           <option value="openai">OpenAI</option>
           <option value="codex">Codex</option>
+          <option value="agy">Antigravity</option>
         </select>
       </div>
       <div class="gen-field" id="field-url">
@@ -34,7 +35,7 @@
         <input id="port" class="gen-input" type="number" min="1" max="65535" step="1" placeholder="8188" />
       </div>
       <button id="btn-connect" class="gen-btn" type="button" title="Probar la conexión con ComfyUI" aria-label="Conectar con ComfyUI">CONECTAR</button>
-      <label class="gen-check gen-share"><input id="share" type="checkbox" title="Los agentes pueden generar imágenes mientras ComfyUI responda o haya una clave guardada" />COMPARTIR CON ALFRED</label>
+      <label class="gen-check gen-share"><input id="share" type="checkbox" title="Los agentes pueden generar imágenes mientras el motor elegido esté disponible" />COMPARTIR CON ALFRED</label>
       <div class="gen-field gen-field-key" id="field-key" hidden>
         <label class="label" for="key">CLAVE</label>
         <div class="gen-keyrow">
@@ -123,6 +124,8 @@
         <label class="label" for="negative">PROMPT NEGATIVO</label>
         <textarea id="negative" class="gen-input gen-textarea gen-textarea-sm" rows="2" spellcheck="false" placeholder="Lo que no quieres que salga" aria-label="Prompt negativo"></textarea>
       </div>
+
+      <p class="gen-hint" id="quota-hint" hidden>Cada imagen gasta cuota semanal de Antigravity (en torno al 3 % en el plan gratuito).</p>
 
       <div class="gen-actions">
         <button id="btn-generate" class="gen-btn gen-generate" type="button" title="Generar la imagen con los ajustes de la izquierda" aria-label="Generar la imagen">GENERAR</button>

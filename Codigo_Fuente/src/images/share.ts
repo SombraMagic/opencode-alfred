@@ -12,12 +12,13 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { stateDir } from "../voice/core/shared.js";
 import { writeAtomic } from "../pizarra/files";
-import { codexAvailable } from "./codex";
+import { CLI_IMAGE, isCliProvider } from "./agy";
+import type { CliProvider } from "./agy";
 import { catalog, probe } from "./comfy";
 
 export interface ImageShare {
   enabled: boolean;
-  provider: "comfyui" | "openai" | "codex";
+  provider: "comfyui" | "openai" | CliProvider;
   url: string;
   port: number;
   openaiUrl: string;
@@ -88,7 +89,7 @@ export function readImageShare(): ImageShare | undefined {
       : DEFAULT_PORT;
   const share: ImageShare = {
     enabled: data.enabled === true,
-    provider: data.provider === "openai" || data.provider === "codex" ? data.provider : "comfyui",
+    provider: data.provider === "openai" || isCliProvider(data.provider) ? data.provider : "comfyui",
     url: cleanUrl(data.url, DEFAULT_URL),
     port,
     openaiUrl: cleanUrl(data.openaiUrl, DEFAULT_OPENAI_URL),
@@ -149,10 +150,9 @@ export async function clearImageShare(): Promise<void> {
  * y lo que devuelve el MCP cuando no puede generar.
  */
 export async function checkImageShare(share: ImageShare): Promise<{ ok: boolean; detail: string }> {
-  if (share.provider === "codex") {
-    return (await codexAvailable())
-      ? { ok: true, detail: "Codex CLI" }
-      : { ok: false, detail: "Codex no encontrado: instala codex-cli e inicia sesión." };
+  if (isCliProvider(share.provider)) {
+    const cli = CLI_IMAGE[share.provider];
+    return (await cli.available()) ? { ok: true, detail: cli.detail } : { ok: false, detail: cli.missing };
   }
   if (share.provider === "openai") {
     if (!share.openaiKey) {

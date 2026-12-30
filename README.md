@@ -76,7 +76,7 @@ Bienvenidos a Alfred.
   encender, Ollama aparece en los conectores y en la asignación de modelos de opencode.
 - **Generador de imágenes.** Texto a imagen e imagen a imagen con un ComfyUI propio (con sus
   checkpoints y LoRAs, y semilla fijable para repetir una toma) o con OpenAI y cualquier
-  servicio compatible con URL base propia y tu clave, o con Codex, y hasta 4 imágenes de referencia. Recuerda tus ajustes entre sesiones,
+  servicio compatible con URL base propia y tu clave, o con Codex o Antigravity, y hasta 4 imágenes de referencia (3 con Antigravity). Recuerda tus ajustes entre sesiones,
   comprueba el enlace con ComfyUI al abrir la pestaña y tiene pasos y guía propios. Las imágenes
   quedan en `.alfred/imagenes`,
   el panel enseña las 20 últimas y se borran una a una o todas. Con **COMPARTIR CON ALFRED**

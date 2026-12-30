@@ -33,6 +33,7 @@
     cfg: $("cfg"),
     sizeHint: $("size-hint"),
     sizeOpenaiHint: $("size-openai-hint"),
+    quotaHint: $("quota-hint"),
     blockSeed: $("block-seed"),
     seed: $("seed"),
     seedBtn: $("btn-seed"),
@@ -452,7 +453,8 @@
     }
 
     const comfy = next.provider === "comfyui";
-    const codex = next.provider === "codex";
+    // Codex y Antigravity son CLI: sin servidor, clave, modelo ni prompt negativo.
+    const cli = next.provider === "codex" || next.provider === "agy";
     const conectado = next.connected === true;
     el.dot.classList.toggle("on", conectado);
     el.connect.classList.toggle("on", conectado);
@@ -466,12 +468,12 @@
     // Con OpenAI o compatible la URL manda y el puerto no pinta nada; el sondeo
     // tampoco: CONECTAR solo valida y guarda.
     el.fieldPort.hidden = !comfy;
-    // Con Codex no hay servidor, clave, modelo ni prompt negativo: solo prompt y tamaño.
-    el.fieldUrl.hidden = codex;
-    el.connect.hidden = codex;
-    el.fieldKey.hidden = comfy || codex;
-    el.blockModel.hidden = codex;
-    el.blockNegative.hidden = codex;
+    el.fieldUrl.hidden = cli;
+    el.connect.hidden = cli;
+    el.fieldKey.hidden = comfy || cli;
+    el.blockModel.hidden = cli;
+    el.blockNegative.hidden = cli;
+    el.quotaHint.hidden = next.provider !== "agy";
     el.url.placeholder = comfy ? "http://127.0.0.1" : "URL base del servicio compatible con OpenAI";
     el.url.title = comfy
       ? "Dirección del servidor de ComfyUI, con http:// o https://"
@@ -536,7 +538,7 @@
     el.blockLoras.hidden = !comfy;
     el.blockSource.hidden = !comfy;
     el.blockSeed.hidden = !comfy;
-    el.sizeOpenaiHint.hidden = comfy || codex;
+    el.sizeOpenaiHint.hidden = comfy || cli;
 
     const fuente = next.source;
     const urlFuente = fuente ? fuente.url : "";
@@ -666,9 +668,9 @@
       return;
     }
     const comfy = state.provider === "comfyui";
-    const codex = state.provider === "codex";
-    // Codex no tiene modelo: el host solo exige un texto no vacío.
-    const elegido = codex ? "codex" : comfy ? modeloComfy : el.modelInput.value.trim();
+    const cli = state.provider === "codex" || state.provider === "agy";
+    // Los CLI no tienen modelo: el host solo exige un texto no vacío.
+    const elegido = cli ? state.provider : comfy ? modeloComfy : el.modelInput.value.trim();
     if (!elegido) {
       (comfy ? el.model : el.modelInput).focus();
       return;

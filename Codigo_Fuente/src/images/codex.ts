@@ -44,7 +44,7 @@ export function codexAvailable(): Promise<boolean> {
   });
 }
 
-function killTree(pid: number | undefined, fallback: () => void): void {
+export function killTree(pid: number | undefined, fallback: () => void): void {
   if (process.platform === "win32" && pid) {
     execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {});
   } else {

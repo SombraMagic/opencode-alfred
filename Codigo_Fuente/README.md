@@ -236,7 +236,7 @@ con `jsonc-parser` conservando los comentarios.
 
 ### Generador de imágenes IA
 
-Pestaña central, desde el botón de foto de la vista `Control`. Tres motores:
+Pestaña central, desde el botón de foto de la vista `Control`. Cuatro motores:
 
 - **ComfyUI**: texto a imagen e imagen a imagen contra un servidor propio (URL, puerto y todo
   lo que haga falta en el panel; por defecto `http://localhost:8188`). Los checkpoints y las
@@ -253,9 +253,13 @@ Pestaña central, desde el botón de foto de la vista `Control`. Tres motores:
   URL base es configurable (`http://localhost:8000/v1`, etc.) y el modelo se escribe a mano.
 - **Codex**: genera con `codex exec` (oculto, solo lectura) y copia el PNG al historial. Ignora
   modelo, pasos, guía, semilla y LoRAs; basta con que `codex --version` responda.
+- **Antigravity**: genera con `agy` (oculto, con comandos, escritura, MCP y lectura de URL denegados
+  en esa ejecución; su búsqueda web no se puede denegar) y copia la imagen al historial. Ajusta el tamaño a la proporción más cercana y
+  admite 3 referencias. Cada imagen gasta cuota semanal de `agy` (en torno al 3 % en el plan
+  gratuito).
 - **Referencias**: hasta 4 imágenes bajo el historial (arrastra desde él; quita con ✕ o
   arrastrando fuera). ComfyUI usa la primera como imagen de partida, OpenAI las manda a
-  `/images/edits` y Codex las adjunta. El MCP las comparte con `imagen_referencias`.
+  `/images/edits`, Codex las adjunta y Antigravity usa las 3 primeras. El MCP las comparte con `imagen_referencias`.
 
 Los lados se recortan a 2048 px y a múltiplos de 8 en el host, con aviso. Las imágenes se
 guardan en `.alfred/imagenes` (sin proyecto abierto, en el almacén global) y el historial es esa
@@ -266,7 +270,7 @@ alto libre de la ventana (sin scroll en pestañas anchas) y el formulario se apr
 bajas.
 
 La casilla **COMPARTIR CON ALFRED** de la cabecera deja que los agentes generen con este mismo
-generador. Solo se enciende si ComfyUI responde con modelos o si hay clave de OpenAI; mientras
+generador. Solo se enciende si ComfyUI responde con modelos, si hay clave de OpenAI o si está el CLI elegido; mientras
 está compartido se revalida cada 5 s y se apaga sola al primer fallo (y el botón de `CONTROL`
 deja de brillar). El MCP `mcp_alfred` publica entonces `generar_imagen` (prompt, prompt negativo
 y tamaño, 64..2048 px; el negativo solo lo usa ComfyUI) y `consultar_estado`, que dice si está

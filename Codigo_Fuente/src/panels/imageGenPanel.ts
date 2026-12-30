@@ -14,7 +14,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { catalog, generate as generateComfy, probe } from "../images/comfy";
-import { codexAvailable, generateCodex } from "../images/codex";
+import { CLI_IMAGE, isCliProvider } from "../images/agy";
+import type { CliProvider } from "../images/agy";
 import { generateImage, OPENAI_MODELS } from "../images/openai";
 import {
   checkImageShare,
@@ -57,7 +58,7 @@ const DEFAULT_CFG = 7;
 /** El portapapeles de Windows se prepara con PowerShell; no puede quedarse colgado. */
 const CLIPBOARD_TIMEOUT_MS = 15_000;
 
-export type ImageProvider = "comfyui" | "openai" | "codex";
+export type ImageProvider = "comfyui" | "openai" | CliProvider;
 
 /** Lo que el panel recuerda de una generación a la siguiente. */
 export interface ImagePrefs {
@@ -298,7 +299,7 @@ function parseAction(raw: unknown): ImageGenAction | undefined {
         ? { type: "setRefs", files: (action.files as string[]).slice(0, MAX_REFS) }
         : undefined;
     case "setProvider":
-      return action.provider === "comfyui" || action.provider === "openai" || action.provider === "codex"
+      return action.provider === "comfyui" || action.provider === "openai" || isCliProvider(action.provider)
         ? { type: "setProvider", provider: action.provider }
         : undefined;
     case "setServer": {
@@ -382,7 +383,7 @@ function parseAction(raw: unknown): ImageGenAction | undefined {
 /** Ajustes recordados entre sesiones; lo que no valga vuelve al defecto. */
 export function readSettings(context: vscode.ExtensionContext): ImageGenSettings {
   const raw = context.globalState.get<Partial<ImageGenSettings>>(KEY_SETTINGS);
-  const provider = raw?.provider === "openai" || raw?.provider === "codex" ? raw.provider : "comfyui";
+  const provider = raw?.provider === "openai" || isCliProvider(raw?.provider) ? raw.provider : "comfyui";
   const url =
     typeof raw?.url === "string" && /^https?:\/\//.test(raw.url)
       ? raw.url
@@ -514,10 +515,10 @@ export class ImageGenPanel {
   private comfyVersion = "";
   private connected = false;
   private busy = false;
-  /** Cancela la generación con Codex en curso (al cerrar el panel). */
+  /** Cancela la generación por CLI en curso (al cerrar el panel). */
   private abort?: AbortController;
-  /** ¿Responde `codex --version`? Se mide al elegir Codex, no en cada repintado. */
-  private codexOk?: boolean;
+  /** ¿Está el CLI elegido? Se mide al elegirlo, no en cada repintado. */
+  private cliOk?: boolean;
   /** Hay una generación en cola o en marcha: un segundo clic no encola otra. */
   private pendingGenerate = false;
   private progress = "";
@@ -701,8 +702,8 @@ export class ImageGenPanel {
       case "setProvider":
         this.settings.provider = action.provider;
         await this.context.globalState.update(KEY_SETTINGS, this.settings);
-        if (action.provider === "codex") {
-          this.codexOk = await codexAvailable();
+        if (isCliProvider(action.provider)) {
+          this.cliOk = await CLI_IMAGE[action.provider].available();
         }
         await this.syncComfy();
         if (action.provider === "openai" && !(await this.context.secrets.get(KEY_OPENAI))) {
@@ -913,19 +914,19 @@ export class ImageGenPanel {
           denoise: action.denoise,
           onProgress: (text) => this.postProgress(text),
         });
-      } else if (this.settings.provider === "codex") {
+      } else if (isCliProvider(this.settings.provider)) {
         this.abort = new AbortController();
-        // El prompt negativo y las LoRAs no existen con Codex: se ignoran.
-        bytes = (
-          await generateCodex({
-            prompt: action.prompt,
-            width: action.width,
-            height: action.height,
-            references: refs,
-            signal: this.abort.signal,
-            onProgress: (text) => this.postProgress(text),
-          })
-        ).bytes;
+        // El prompt negativo y las LoRAs no existen con estos CLI: se ignoran.
+        const result = await CLI_IMAGE[this.settings.provider].generate({
+          prompt: action.prompt,
+          width: action.width,
+          height: action.height,
+          references: refs,
+          signal: this.abort.signal,
+          onProgress: (text) => this.postProgress(text),
+        });
+        bytes = result.bytes;
+        note = result.note ?? "";
       } else {
         const key = await this.context.secrets.get(KEY_OPENAI);
         if (!key) {
@@ -956,7 +957,7 @@ export class ImageGenPanel {
           `El tamaño pedido (${action.requested.width}×${action.requested.height}) se recortó al máximo de ${MAX_SIDE} por lado.`;
       }
       // El MCP usará el modelo que acaba de funcionar aquí si no le piden otro.
-      if (this.settings.provider !== "codex" && isImageShareEnabled(this.context)) {
+      if (!isCliProvider(this.settings.provider) && isImageShareEnabled(this.context)) {
         await writeImageShare({ model: action.model });
       }
     } finally {
@@ -1162,13 +1163,13 @@ export class ImageGenPanel {
     }
     const current = history.find((entry) => entry.file === this.currentFile);
     const comfy = this.settings.provider === "comfyui";
-    const codex = this.settings.provider === "codex";
-    if (codex && this.codexOk === undefined) {
-      this.codexOk = await codexAvailable();
+    const cli = isCliProvider(this.settings.provider) ? CLI_IMAGE[this.settings.provider] : undefined;
+    if (cli && this.cliOk === undefined) {
+      this.cliOk = await cli.available();
     }
     let status = "Falta la clave de OpenAI";
-    if (codex) {
-      status = this.codexOk ? "Codex listo" : "Codex no encontrado";
+    if (cli) {
+      status = this.cliOk ? `${cli.name} listo` : `${cli.name} no encontrado`;
     } else if (comfy) {
       status = this.connected ? `Conectado a ComfyUI ${this.comfyVersion}` : "Sin conexión";
     } else if (hasKey) {
@@ -1178,9 +1179,9 @@ export class ImageGenPanel {
       provider: this.settings.provider,
       url: this.settings.url,
       port: this.settings.port,
-      connected: codex ? this.codexOk === true : comfy ? this.connected : hasKey,
+      connected: cli ? this.cliOk === true : comfy ? this.connected : hasKey,
       status,
-      models: codex ? [] : comfy ? this.models : Object.keys(OPENAI_MODELS),
+      models: cli ? [] : comfy ? this.models : Object.keys(OPENAI_MODELS),
       loras: comfy ? this.loras : [],
       hasKey,
       openaiUrl: this.settings.openaiUrl,
