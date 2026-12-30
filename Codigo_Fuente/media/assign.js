@@ -40,7 +40,7 @@
 
   const SCOPE = { project: "PROY", global: "GLOBAL", builtin: "INTEGRADO" };
 
-  // Rótulo y ayuda de opencode, los del HTML: Claude y Codex los cambian y opencode los recupera.
+  // Rótulo y ayuda de opencode, los del HTML: Claude, Codex y Gemini los cambian y opencode los recupera.
   const KICKER = el.kicker.textContent;
   const HINT = el.hint.textContent;
   // Modos sin FAVORITOS: su ayuda. El que no esté aquí es opencode.
@@ -51,16 +51,20 @@
     codex:
       "Arrastra un agente hasta un modelo para conectarlo. La × quita el modelo: el subagente " +
       "hereda el de la sesión y CODEX vuelve al modelo por defecto. Vale para las sesiones nuevas.",
+    agy:
+      "Arrastra un agente hasta un modelo para conectarlo. GEMINI acepta los modelos de Google y " +
+      "los subagentes solo los niveles flash_lite, flash y pro. La × quita el modelo: el subagente " +
+      "hereda el de la sesión y GEMINI vuelve al de por defecto. Vale para las sesiones nuevas.",
   };
 
   // El buscador es HTML estático: su valor no se reconstruye al repintar.
   let query = "";
   // Conectores apagados del filtro; se restauran de la vista guardada al arrancar.
   const off = new Set();
-  // Modo del último assign (`opencode` | `claude` | `codex`). Solo el primero de cada modo siembra
+  // Modo del último assign (`opencode` | `claude` | `codex` | `agy`). Solo el primero de cada modo siembra
   // query/off: los siguientes son repintados de la extensión.
   let mode = "";
-  // Con Claude y Codex no hay FAVORITOS ni CONFIGURACIONES: el agente se suelta sobre MODELOS.
+  // Con Claude, Codex y Gemini no hay FAVORITOS ni CONFIGURACIONES: el agente se suelta sobre MODELOS.
   let directo = false;
   let saveTimer = 0;
   let lastData = null;
@@ -977,7 +981,7 @@
 
     // Cada repintado aplica el modo que llega: el mismo webview puede recibir el otro.
     el.root.classList.toggle("directo", directo);
-    el.kicker.textContent = directo ? KICKER + " · " + kind.toUpperCase() : KICKER;
+    el.kicker.textContent = directo ? KICKER + " · " + (kind === "agy" ? "GEMINI" : kind.toUpperCase()) : KICKER;
     el.hint.textContent = directo ? HINTS[kind] : HINT;
 
     groupBar.tabs = groups;

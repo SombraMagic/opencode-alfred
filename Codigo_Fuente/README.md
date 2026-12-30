@@ -39,8 +39,7 @@ La vista hermana del Explorador, en la misma barra. Sin plegado ni rótulo: dos 
 apiladas arriba, con 6 px de aire. La primera lleva el grupo de sesión `‹ [terminal] ›` —el
 botón principal, abrir la sesión del
 proveedor activo y cambiar de agente— y cinco botones de módulo **solo icono**: el enchufe
-de los conectores de opencode (apagado con otro proveedor), `ASIGNAR AGENTES` (solo con
-opencode), el cerebro de `OLLAMA` (la pestaña
+de los conectores de opencode (apagado con otro proveedor), `ASIGNAR AGENTES`, el cerebro de `OLLAMA` (la pestaña
 de Ollama, que brilla mientras el servidor responde), la foto del generador de imágenes (en verde
 mientras está compartido con los agentes) y el
 bocadillo del chatbot (se enciende cuando responde el servidor de Ollama). La segunda fila
@@ -338,8 +337,10 @@ El selector del mando decide qué config lee y escribe la extensión:
 
 Antigravity CLI (`agy`) es el sucesor de Gemini CLI y su soporte es inicial: terminal, agentes, MCP,
 skills, plugins, instrucciones y permisos; la tarjeta de Límites lee su cuota con `agy usage`.
-Todavía no se leen sus sesiones, contexto ni estadísticas de prompts, y no se le asignan modelos
-ni se le envía el dictado directamente.
+También lista sus sesiones guardadas (y las reabre), muestra la actividad en vivo, compacta la
+sesión de la terminal y asigna modelos: a la sesión principal (`GEMINI`) uno de `agy models` y a
+los subagentes un nivel (`flash_lite`, `flash` o `pro`). Todavía no se leen su contexto ni sus
+estadísticas de prompts, y el dictado no se envía a una sesión abierta fuera de VS Code.
 
 ## Dónde escribe
 

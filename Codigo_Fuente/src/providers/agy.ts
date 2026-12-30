@@ -3,15 +3,20 @@
  * para el Explorador. Las escrituras solo tocan la clave pedida; nunca se leen credenciales
  * (viven en el almacén del sistema). Sin `vscode`.
  */
-import { existsSync, readdirSync, readFileSync } from "fs";
+import { execFile } from "child_process";
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
+import { fileURLToPath } from "url";
 import { applyEdits, modify, parse as parseJsonc, type ParseError } from "jsonc-parser";
-import { parseAgentFile } from "../agents/parser";
+import { resolveCommand } from "../agents/executable";
+import { parseAgentFile, serializeAgentFile } from "../agents/parser";
 import { isSamePath } from "../agents/paths";
 import { writeAtomic } from "../agents/store";
 import type { ExplorerAgent, ExplorerCatalogItem } from "../panels/explorerPanel";
+import type { SessionGroup } from "../panels/sessionsPanel";
+import { openSqliteReadOnly } from "../stats/opencodeStats";
 
 type AgyScope = "project" | "global";
 
@@ -21,6 +26,12 @@ export interface AgyExplorer {
   skills: ExplorerCatalogItem[];
   plugins: ExplorerCatalogItem[];
   autoAccept: boolean;
+  activity: AgyActivity[];
+}
+
+export interface AgyActivity {
+  agent: string;
+  streaming: boolean;
 }
 
 /* --------------------------------- rutas --------------------------------- */
@@ -178,6 +189,172 @@ function unique<T extends { name: string }>(items: T[]): T[] {
   return [...out.values()].sort(byName);
 }
 
+/* ----------------------------- conversaciones ----------------------------- */
+
+/** Una marca sin escrituras en este tiempo es un agy que murió sin quitarla. */
+const ACTIVE_WINDOW_MS = 15 * 60_000;
+const STREAMING_WINDOW_MS = 3000;
+/** El id acaba en un comando de terminal: solo UUID. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BUSY = ["RUNNING", "BUSY", "CANCELING"].map((s) => `CASCADE_RUN_STATUS_${s}`);
+const COLUMNS = [
+  "conversation_id", "title", "preview", "last_modified_time", "workspace_uris", "status", "agent_name",
+  "parent_conversation_id", "spawner_conversation_id", "killed", "not_fully_idle", "has_waiting_steps",
+  "non_top_level", "app_data_dir",
+];
+
+interface Conversation {
+  id: string;
+  title: string;
+  dir: string;
+  updated: number;
+  running: boolean;
+  waiting: boolean;
+  child: boolean;
+  agent: string;
+  topLevel: boolean;
+}
+
+function toConversation(row: Record<string, unknown>): Conversation | undefined {
+  const text = (key: string): string => (typeof row[key] === "string" ? (row[key] as string).trim() : "");
+  const flag = (key: string): boolean => Number(row[key]) === 1;
+  // La base la comparte el editor de escritorio; sin la columna, se da por buena.
+  if (text("app_data_dir") && text("app_data_dir") !== "antigravity-cli") return undefined;
+  let dir = "";
+  try {
+    const uris: unknown = JSON.parse(text("workspace_uris"));
+    dir = path.normalize(fileURLToPath(String((uris as unknown[])[0])));
+  } catch {
+    return undefined; // Sin carpeta legible no se puede situar ni reabrir.
+  }
+  // Viene como «2026-12-30 19:25:54.8700927+00:00».
+  const updated = Date.parse(text("last_modified_time").replace(" ", "T").replace(/(\.\d{3})\d+/, "$1"));
+  const killed = flag("killed");
+  return {
+    id: text("conversation_id"),
+    title: (text("title") || text("preview")).split(/\r?\n/)[0].trim().slice(0, 80),
+    dir,
+    updated: Number.isFinite(updated) ? updated : 0,
+    running: !killed && (flag("not_fully_idle") || BUSY.includes(text("status"))),
+    waiting: !killed && flag("has_waiting_steps"),
+    child: !!(text("parent_conversation_id") || text("spawner_conversation_id")),
+    agent: text("agent_name"),
+    topLevel: !flag("non_top_level"),
+  };
+}
+
+let conversationCache: { sig: string; rows: Conversation[] } | undefined;
+
+/** Lanza si la base existe y no se puede leer. Solo la reabre si cambió ella o su `-wal`. */
+function readConversations(): Conversation[] {
+  const file = path.join(geminiHome(), "antigravity-cli", "conversation_summaries.db");
+  const stamp = (f: string): string => {
+    try {
+      const s = statSync(f);
+      return `${s.mtimeMs}:${s.size}`;
+    } catch {
+      return "";
+    }
+  };
+  if (!stamp(file)) return [];
+  const sig = `${file}|${stamp(file)}|${stamp(`${file}-wal`)}`;
+  if (conversationCache?.sig === sig) return conversationCache.rows;
+  const db = openSqliteReadOnly(file);
+  if (!db) throw new Error(`No se puede abrir ${file}`);
+  try {
+    const present = new Set(
+      (db.prepare("PRAGMA table_info(conversation_summaries)").all() as { name: string }[]).map((c) => c.name)
+    );
+    const columns = COLUMNS.filter((c) => present.has(c));
+    const rows = (db.prepare(`SELECT ${columns.join(", ")} FROM conversation_summaries`).all() as Record<string, unknown>[])
+      .map(toConversation)
+      .filter((c): c is Conversation => !!c);
+    conversationCache = { sig, rows };
+    return rows;
+  } finally {
+    db.close();
+  }
+}
+
+/** Para el sondeo: con la base bloqueada vale lo último leído. */
+function lastConversations(): Conversation[] {
+  try {
+    return readConversations();
+  } catch {
+    return conversationCache?.rows ?? [];
+  }
+}
+
+const recent = (c: Conversation): boolean => Date.now() - c.updated < ACTIVE_WINDOW_MS;
+
+/** `GEMINI` es la conversación principal (o un `agy -p`); las hijas, su `agent_name`. */
+export function agyActivity(projectRoot: string | undefined): AgyActivity[] {
+  const live = new Map<string, boolean>();
+  for (const c of projectRoot ? lastConversations() : []) {
+    const agent = c.child ? c.agent : "GEMINI";
+    if (!agent || !recent(c) || !(c.running || (!c.child && c.waiting)) || !isSamePath(c.dir, projectRoot!)) continue;
+    const streaming = c.running && Date.now() - c.updated <= STREAMING_WINDOW_MS;
+    live.set(agent, (live.get(agent) ?? false) || streaming);
+  }
+  return [...live].map(([agent, streaming]) => ({ agent, streaming }));
+}
+
+/** Una espera más vieja que esto se da por resto de un agy muerto. */
+const WAITING_WINDOW_MS = 24 * 60 * 60_000;
+
+/**
+ * Si teclear en el agy de esa carpeta es arriesgado: un diálogo puede llevar horas abierto, y en
+ * una hija. Ante una base que no se puede leer, ocupado.
+ */
+export function agyBusy(dir: string): boolean {
+  let rows: Conversation[];
+  try {
+    rows = readConversations();
+  } catch {
+    return true;
+  }
+  const here = rows.filter((c) => isSamePath(c.dir, dir)).sort((a, b) => b.updated - a.updated);
+  const last = here.find((c) => c.topLevel);
+  return (
+    !!(last && (last.running || last.waiting)) ||
+    here.some((c) => (c.running && recent(c)) || (c.waiting && Date.now() - c.updated < WAITING_WINDOW_MS))
+  );
+}
+
+/** Proyectos y conversaciones para el panel SESIONES. */
+export function agySessionGroups(): { groups: SessionGroup[]; error?: string } {
+  let rows: Conversation[];
+  try {
+    rows = readConversations();
+  } catch {
+    return { groups: [], error: "No se pudieron leer las sesiones de Antigravity." };
+  }
+  const groups = new Map<string, SessionGroup>();
+  // Ya ordenadas: el primer grupo creado es el más reciente.
+  for (const c of [...rows].sort((a, b) => b.updated - a.updated)) {
+    if (!c.topLevel || !UUID.test(c.id)) continue;
+    const key = process.platform === "win32" ? c.dir.toLowerCase() : c.dir;
+    let group = groups.get(key);
+    if (!group) {
+      group = { dir: c.dir, name: path.basename(c.dir) || c.dir, sessions: [] };
+      groups.set(key, group);
+    }
+    if (group.sessions.length < 50) {
+      group.sessions.push({
+        id: c.id,
+        title: c.title || c.id,
+        active: (c.running || c.waiting) && recent(c),
+        updated: c.updated,
+      });
+    }
+  }
+  return { groups: [...groups.values()].slice(0, 50) };
+}
+
+export function isAgySessionId(id: string): boolean {
+  return UUID.test(id);
+}
+
 export function agyExplorer(projectRoot: string | undefined): AgyExplorer {
   const dirs = projectDirs(projectRoot);
   const plugins = readMap(pluginStateFile()).plugins;
@@ -185,13 +362,22 @@ export function agyExplorer(projectRoot: string | undefined): AgyExplorer {
   const project = unique(dirs.flatMap((dir) => readAgents(path.join(dir, "agents"), "project")));
   const taken = new Set(project.map((a) => a.name));
   const main = agentRow("GEMINI", "global", agyInstructionsFile(projectRoot ? "project" : "global", projectRoot));
+  const activity = agyActivity(projectRoot);
+  const withActivity = (agents: ExplorerAgent[]): ExplorerAgent[] =>
+    agents.map((agent) => {
+      const live = activity.find((a) => a.agent === agent.name);
+      return { ...agent, working: !!live, streaming: live?.streaming === true };
+    });
   return {
+    activity,
     agents: {
-      project,
-      global: unique(readAgents(path.join(configDir(), "agents"), "global")).map((a) =>
-        taken.has(a.name) ? { ...a, shadowed: true } : a
+      project: withActivity(project),
+      global: withActivity(
+        unique(readAgents(path.join(configDir(), "agents"), "global")).map((a) =>
+          taken.has(a.name) ? { ...a, shadowed: true } : a
+        )
       ),
-      builtin: [{ ...main, mode: "builtin", scope: "builtin" }],
+      builtin: withActivity([{ ...main, mode: "builtin", scope: "builtin" }]),
     },
     mcp: [
       ...readMcp(agyMcpFile(), "global").sort(byName),
@@ -251,6 +437,56 @@ export async function setAgyItem(kind: "mcp" | "plugin", item: ExplorerCatalogIt
 
 export async function setAgyAutoAccept(on: boolean): Promise<void> {
   await setKey(settingsFile(), ["toolPermission"], on ? "always-proceed" : "request-review");
+}
+
+/* --------------------------------- modelos -------------------------------- */
+
+/** Los únicos valores de `model:` que admite un agente: con otro, agy descarta el agente. */
+export const AGY_TIERS = ["flash_lite", "flash", "pro"];
+
+/** Nombres visibles de la salida de `agy models` (`id<TAB>Nombre`): es lo que entiende settings.json. */
+export function parseAgyModels(stdout: string): string[] {
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.split("\t")[1]?.trim() ?? "")
+    .filter(Boolean);
+}
+
+export function agyModels(): Promise<string[]> {
+  const target = resolveCommand("agy");
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      target.file,
+      [...target.prefix, "models"],
+      { windowsHide: true, cwd: os.homedir(), timeout: 20_000 },
+      (err, stdout) => {
+        const models = parseAgyModels(stdout);
+        if (models.length > 0) resolve(models);
+        else reject(err ?? new Error("agy no devolvió ningún modelo."));
+      }
+    );
+    child.stdin?.end();
+  });
+}
+
+/** `model` de settings.json: el de las sesiones nuevas; "" si no hay. */
+export function agyMainModel(): string {
+  const model = readMap(settingsFile()).model;
+  return typeof model === "string" ? model.trim() : "";
+}
+
+export async function setAgyMainModel(model: string): Promise<void> {
+  await setKey(settingsFile(), ["model"], model || undefined);
+}
+
+/** Fija o borra ("") el `model` del frontmatter; el resto de claves y el cuerpo quedan igual. */
+export async function setAgyAgentModel(file: string, model: string): Promise<void> {
+  const { frontmatter, prompt } = parseAgentFile(await fs.readFile(file, "utf8"));
+  if (frontmatter.model === (model || undefined)) return;
+  const next = { ...frontmatter };
+  if (model) next.model = model;
+  else delete next.model;
+  await writeAtomic(file, serializeAgentFile(next, prompt));
 }
 
 export async function createAgyAgent(

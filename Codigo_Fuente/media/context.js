@@ -119,6 +119,8 @@
       banner: $("ctx-banner"),
       usage: $("ctx-usage"),
       compact: $("ctx-compact"),
+      section: $("ctx"),
+      summary: $("ctx-leg").querySelector("summary"),
       cells: $("ctx-cells"),
       legend: $("ctx-legend"),
       fold: $("ctx-leg"),
@@ -232,6 +234,13 @@
       firma = f;
 
       el.banner.hidden = true;
+      // agy no mide el contexto pero sí compacta: el botón sale de la leyenda, bajo el aviso.
+      // Solo se mueve al cambiar de sitio, para no quitarle el foco en cada repintado.
+      const home = !info.ok && info.agent === "agy" ? el.section : el.summary;
+      if (el.compact.parentNode !== home) {
+        if (home === el.section) el.banner.after(el.compact);
+        else home.appendChild(el.compact);
+      }
       if (!info.ok) {
         el.title.textContent = "CONTEXTO";
         el.title.title = "";

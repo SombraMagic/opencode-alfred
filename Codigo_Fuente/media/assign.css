@@ -670,7 +670,7 @@ body {
   border-color: var(--magenta);
 }
 
-/* ── Modo directo (Claude y Codex) ─────────────────────── */
+/* ── Modo directo (Claude, Codex y Gemini) ─────────────────────── */
 /* Sin FAVORITOS ni CONFIGURACIONES: AGENTES | MODELOS, y los agentes se sueltan en MODELOS. */
 .assign.directo .col-fav,
 .assign.directo .profiles {

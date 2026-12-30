@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import * as os from "os";
 import { Agent, AgentFrontmatter, BUILTIN_AGENTS, Scope } from "./agents/types";
 import {
   AgentList,
@@ -165,12 +166,20 @@ import {
   claudeSessionGroups,
 } from "./providers/claude";
 import {
+  AGY_TIERS,
   type AgyExplorer,
+  agyBusy,
   agyExplorer,
   agyInstructionsFile,
+  agyMainModel,
+  agyModels,
+  agySessionGroups,
   createAgyAgent,
+  isAgySessionId,
+  setAgyAgentModel,
   setAgyAutoAccept,
   setAgyItem,
+  setAgyMainModel,
 } from "./providers/agy";
 import {
   type CodexExplorer,
@@ -1024,6 +1033,8 @@ export function activate(context: vscode.ExtensionContext): void {
   let claudeCatalog: Record<string, RegistryModel> | undefined;
   // Lo mismo con los modelos de Codex (`model/list`).
   let codexCatalog: CodexModel[] = [];
+  // Nombres visibles de `agy models`.
+  let agyCatalog: string[] = [];
   // El catálogo de Codex se consulta al refrescar, fuera del sondeo de actividad.
   let codexCatalogCache: { root: string | undefined; skills: ExplorerCatalogItem[]; mcp: ExplorerCatalogItem[] } | undefined;
   let codexCatalogSeq = 0;
@@ -1236,6 +1247,9 @@ export function activate(context: vscode.ExtensionContext): void {
         /* sin Codex */
       }
     }
+    if (availableAgents.includes("agy")) {
+      dirs.push(...agySessionGroups().groups.map((g) => g.dir));
+    }
     for (const f of vscode.workspace.workspaceFolders ?? []) {
       if (f.uri.scheme === "file") {
         dirs.push(f.uri.fsPath);
@@ -1283,6 +1297,13 @@ export function activate(context: vscode.ExtensionContext): void {
   function openCodexSession(id: string, directory: string, title: string): void {
     const corto = title.trim().slice(0, 40) || id;
     openTerminal("ses:" + id, "codex · " + corto, directory, "codex resume " + id, vscode.ViewColumn.One);
+  }
+
+  /** Retoma una conversación de Antigravity en su carpeta. */
+  function openAgySession(id: string, directory: string, title: string): void {
+    if (!isAgySessionId(id)) return;
+    const corto = title.trim().slice(0, 40) || id;
+    openTerminal("ses:" + id, "agy · " + corto, directory, "agy --conversation " + id, vscode.ViewColumn.One);
   }
 
   /**
@@ -1450,7 +1471,31 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
     if (sessionAgent === "agy") {
-      void vscode.window.showWarningMessage("Compactar desde Alfred todavía no está disponible con Antigravity.");
+      // La abierta por el botón de sesión y las retomadas desde Sesiones; con varias, solo la activa.
+      const open = vscode.window.terminals.filter((t) => {
+        const name = t.name.toLowerCase();
+        return t.exitStatus === undefined && (name === "agy" || name.startsWith("agy · "));
+      });
+      const terminal = open.length === 1 ? open[0] : open.find((t) => t === vscode.window.activeTerminal);
+      if (!terminal) {
+        void vscode.window.showWarningMessage(
+          open.length > 0
+            ? "Hay varias sesiones de Antigravity abiertas: activa la terminal que quieras compactar."
+            : "No hay ninguna terminal de Antigravity abierta que compactar."
+        );
+        return;
+      }
+      const cwd = (terminal.creationOptions as vscode.TerminalOptions).cwd ?? projectRoot();
+      const dir = typeof cwd === "string" ? cwd : cwd?.fsPath;
+      if (agyBusy(dir || os.homedir())) {
+        // Con un diálogo abierto, el Enter lo confirmaría.
+        void vscode.window.showWarningMessage(
+          "Antigravity está trabajando o esperando respuesta, o no se ha podido comprobar: no se compacta."
+        );
+        return;
+      }
+      terminal.sendText("/compact");
+      void vscode.window.setStatusBarMessage("opencode: compactación pedida a Antigravity.", 4000);
       return;
     }
     if (sessionAgent !== "opencode") {
@@ -1507,8 +1552,12 @@ export function activate(context: vscode.ExtensionContext): void {
     return codexExplorer(projectRoot(), catalog?.skills, catalog?.mcp);
   }
 
-  /** `claudeData`/`codexData` ya calculadas (las de `refreshStats`): evitan volver a leer el disco. */
-  function buildExplorerData(claudeData?: ClaudeExplorer, codexData?: CodexExplorer): ExplorerData {
+  /** `claudeData`/`codexData`/`agyData` ya calculadas (las de `refreshStats`): evitan volver a leer el disco. */
+  function buildExplorerData(
+    claudeData?: ClaudeExplorer,
+    codexData?: CodexExplorer,
+    agyData?: AgyExplorer
+  ): ExplorerData {
     if (sessionAgent === "claude") {
       const claude = claudeData ?? claudeExplorer(projectRoot());
       return {
@@ -1544,12 +1593,12 @@ export function activate(context: vscode.ExtensionContext): void {
       };
     }
     if (sessionAgent === "agy") {
-      const agy: AgyExplorer = agyExplorer(projectRoot());
+      const { activity, ...agy } = agyData ?? agyExplorer(projectRoot());
       return {
         hasProject: !!projectRoot(),
         ...agy,
-        // shortcut: sin actividad ni tokens, hasta conocer el formato de sus conversaciones.
-        totals: { tokens: 0, workMs: 0, cost: 0, working: 0 },
+        // shortcut: sin tokens, hasta conocer el formato de sus conversaciones.
+        totals: { tokens: 0, workMs: 0, cost: 0, working: activity.length },
         sessionAgent,
         sessionAgents: availableAgents,
         menteLocal: menteLocalOn,
@@ -1900,11 +1949,72 @@ export function activate(context: vscode.ExtensionContext): void {
   }
 
   /** Lo que pinta el tablero abierto, según el agente con el que se abrió. */
-  function assignData(): AssignData {
+  function assignData(agyData?: AgyExplorer): AssignData {
+    if (assignKind === "agy") {
+      return agyAssignData(agyData);
+    }
     if (assignKind === "claude") {
       return claudeAssignData();
     }
     return assignKind === "codex" ? codexAssignData() : opencodeAssignData();
+  }
+
+  /** Subagentes de Antigravity y su sesión principal (`GEMINI`). */
+  function agyAssignData(data: AgyExplorer = agyExplorer(projectRoot())): AssignData {
+    const row = (agent: ExplorerAgent, scope: "project" | "global"): AssignAgent => {
+      const label = scope === "project" ? "proyecto" : "global";
+      const model = agent.model?.trim() ?? "";
+      return {
+        name: agent.name,
+        scope,
+        model: model === "inherit" ? "" : model,
+        mode: "subagent",
+        group: scope,
+        detail:
+          agent.description?.trim() ||
+          (agent.shadowed ? `${label} · sombreado por proyecto` : label),
+      };
+    };
+    const agents: AssignAgent[] = [
+      ...data.agents.project.map((a) => row(a, "project")),
+      ...data.agents.global.map((a) => row(a, "global")),
+      {
+        name: "GEMINI",
+        scope: "builtin",
+        model: agyMainModel(),
+        mode: "primary",
+        group: "project",
+        detail: "sesión principal",
+      },
+    ];
+    const entry = (model: string, provider: string, hint: string): AssignData["models"][number] => ({
+      id: model,
+      provider,
+      model,
+      name: model,
+      free: false,
+      hint,
+    });
+    const list: AssignData["models"] = [
+      ...agyCatalog.map((m) => entry(m, "google", "solo GEMINI")),
+      ...AGY_TIERS.map((m) => entry(m, "niveles", "solo subagentes")),
+    ];
+    for (const { model } of agents) {
+      if (model && !list.some((m) => m.id === model)) {
+        list.push(entry(model, "otros", "en uso"));
+      }
+    }
+    return {
+      kind: "agy",
+      agents,
+      models: list,
+      favoriteGroups: [],
+      activeGroup: 0,
+      profiles: [],
+      activeProfile: 0,
+      search: "",
+      disabledProviders: [],
+    };
   }
 
   /** Subagentes de Codex (TOML propio) y su sesión principal (`CODEX`). */
@@ -2097,7 +2207,24 @@ export function activate(context: vscode.ExtensionContext): void {
 
   async function openAssignPanel(): Promise<void> {
     if (sessionAgent === "agy") {
-      void vscode.window.showWarningMessage("Asignar modelos todavía no está disponible con Antigravity.");
+      let failed = false;
+      agyCatalog = await agyModels().catch(() => {
+        failed = true;
+        return [];
+      });
+      if (sessionAgent !== "agy") {
+        return;
+      }
+      if (failed) {
+        void vscode.window.showWarningMessage(
+          "No se pudo leer «agy models»: solo salen los niveles de subagente y los modelos en uso."
+        );
+      }
+      assignKind = "agy";
+      AssignPanel.open(context, assignData(), {
+        onAction: handleAssignAction,
+        onReady: () => AssignPanel.current?.update(assignData()),
+      });
       return;
     }
     if (sessionAgent === "claude") {
@@ -2174,9 +2301,10 @@ export function activate(context: vscode.ExtensionContext): void {
 
   async function handleAssignAction(action: AssignAction): Promise<void> {
     if (assignKind !== "opencode") {
-      // Con Claude y Codex solo se conecta y se suelta: ni favoritos, ni configuraciones, ni la vista de opencode.
+      // Con Claude, Codex y Antigravity solo se conecta y se suelta: ni favoritos, ni configuraciones, ni la vista de opencode.
       if (action.type === "assign" || action.type === "clear") {
-        await (assignKind === "claude" ? assignClaudeModel(action) : assignCodexModel(action));
+        const assign = { claude: assignClaudeModel, codex: assignCodexModel, agy: assignAgyModel }[assignKind];
+        await assign(action);
       }
       return;
     }
@@ -2489,6 +2617,54 @@ export function activate(context: vscode.ExtensionContext): void {
         notice = model
           ? `Codex: «${agent.name}» usará «${model}».`
           : `Codex: «${agent.name}» hereda el modelo de la sesión.`;
+      }
+      AssignPanel.current?.update(assignData());
+      updateExplorer(buildExplorerData());
+      void vscode.window.setStatusBarMessage(notice, 6000);
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `No se pudo asignar el modelo: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  /**
+   * Tablero de Antigravity: `GEMINI` va a settings.json y solo admite un nombre de `agy models`;
+   * un subagente, a su frontmatter y solo un nivel. Con otro valor agy lo ignora o descarta.
+   */
+  async function assignAgyModel(
+    action: Extract<AssignAction, { type: "assign" | "clear" }>
+  ): Promise<void> {
+    const model = action.type === "assign" ? action.model : "";
+    const main = action.scope === "builtin";
+    if (main && action.agent !== "GEMINI") {
+      return;
+    }
+    if (model && !(main ? agyCatalog : AGY_TIERS).includes(model)) {
+      void vscode.window.showWarningMessage(
+        main
+          ? `«GEMINI» solo admite un modelo de la lista de «agy models»: «${model}» no está y agy usaría el de por defecto.`
+          : `Un subagente de Antigravity solo admite ${AGY_TIERS.join(", ")}: con «${model}» agy descartaría el agente.`
+      );
+      return;
+    }
+    try {
+      let notice: string;
+      if (action.scope === "builtin") {
+        await setAgyMainModel(model);
+        notice = `Antigravity: «GEMINI» usará ${model ? `«${model}»` : "el modelo por defecto"} en las sesiones nuevas.`;
+      } else {
+        const agent = agyExplorer(projectRoot()).agents[action.scope].find((a) => a.name === action.agent);
+        if (!agent?.filePath) {
+          void vscode.window.showWarningMessage(
+            `No hay ningún agente "${action.agent}" en ese scope.`
+          );
+          return;
+        }
+        await setAgyAgentModel(agent.filePath, model);
+        notice = model
+          ? `Antigravity: «${agent.name}» usará «${model}» en las sesiones nuevas.`
+          : `Antigravity: «${agent.name}» hereda el modelo de la sesión.`;
       }
       AssignPanel.current?.update(assignData());
       updateExplorer(buildExplorerData());
@@ -3185,6 +3361,7 @@ export function activate(context: vscode.ExtensionContext): void {
             ? codexContext(projectRoot())
             : {
                 ok: false,
+                agent: "agy",
                 error: "El contexto de Antigravity todavía no se mide.",
                 used: 0,
                 limit: 0,
@@ -3192,16 +3369,17 @@ export function activate(context: vscode.ExtensionContext): void {
                 scannedAt: Date.now(),
               }
       );
-      // Claude y Codex sacan las tarjetas de la misma pasada que alimenta el explorador:
+      // Claude, Codex y Antigravity sacan las tarjetas de la misma pasada que alimenta el explorador:
       // actividad y color por nombre sin duplicar lecturas.
       const claudeData =
         sessionAgent === "claude" ? claudeExplorer(projectRoot()) : undefined;
       const codexData =
         sessionAgent === "codex" ? currentCodexExplorer() : undefined;
-      updateExplorer(buildExplorerData(claudeData, codexData));
+      const agyData = sessionAgent === "agy" ? agyExplorer(projectRoot()) : undefined;
+      updateExplorer(buildExplorerData(claudeData, codexData, agyData));
       // Este sondeo es lo que ve los cambios en disco: el tablero, solo si cambió.
-      AssignPanel.current?.updateIfChanged(assignData());
-      const cli = claudeData ?? codexData;
+      AssignPanel.current?.updateIfChanged(assignData(agyData));
+      const cli = claudeData ?? codexData ?? agyData;
       voicePanel?.updateAgents(
         cli
           ? cli.activity.map((a) => ({
@@ -4238,15 +4416,11 @@ export function activate(context: vscode.ExtensionContext): void {
           terminal.show();
           terminal.sendText(sessionAgent);
         }
-        // shortcut: sin árbol de sesiones de agy, hasta conocer dónde guarda sus conversaciones.
-        if (sessionAgent === "agy") {
-          return;
-        }
         // El árbol de sesiones, a la derecha de la terminal recién abierta.
         // El panel es singleton: el agente se mira al llamar, no al abrir.
         SessionsPanel.open(context, {
           load: (id, dir, title) =>
-            ({ opencode: openOpencodeSession, claude: openClaudeSession, codex: openCodexSession, agy: () => {} })[
+            ({ opencode: openOpencodeSession, claude: openClaudeSession, codex: openCodexSession, agy: openAgySession })[
               sessionAgent
             ](id, dir, title),
           request: async () => {
@@ -4254,7 +4428,7 @@ export function activate(context: vscode.ExtensionContext): void {
               return codexSessionGroups();
             }
             if (sessionAgent === "agy") {
-              return { groups: [], error: "Las sesiones de Antigravity todavía no se listan: usa /resume en su terminal." };
+              return agySessionGroups();
             }
             return sessionAgent === "claude" ? claudeSessionGroups() : sessionGroups();
           },
