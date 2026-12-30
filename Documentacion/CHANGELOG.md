@@ -6,6 +6,12 @@ Una entrada por versión publicada. El `.vsix` de cada versión está en
 Las versiones 0.8.3 a 0.8.7 y 0.8.9 a 0.8.11 solo subieron el número para reinstalar el `.vsix`
 con VS Code abierto: no son releases y lo que trajeron está reunido en la 0.8.8 y la 0.8.12.
 
+## [0.10.4] - 2026-12-30
+
+- **Tu configuración ya no se sobrescribe tras un fallo de lectura**. Si Alfred no puede leer un fichero de configuración de opencode o Claude, o su JSON está roto, avisa y no escribe; antes podía reemplazarlo entero por uno casi vacío. Afecta a los interruptores de MCP, skills y plugins, a auto-aceptar, a los conectores y a Ollama. Al eliminar un conector, avisa si no pudo leer alguna configuración. Los ficheros guardados con BOM se aceptan al escribir. Los errores de disco se han probado simulados, no en VS Code real.
+- **Renombrar un agente en Windows**. Cambiar solo las mayúsculas del nombre ya no borra su fichero.
+- **Seguridad: editor de estructura de Bases de datos**. El tipo de columna que llega de la base de datos se escapa antes de mostrarlo.
+
 ## [0.10.3] - 2026-12-24
 
 - **Generador de imágenes: Codex como tercer proveedor**. Además de ComfyUI y OpenAI, genera con `codex exec` (oculto y en solo lectura) y copia el PNG al historial. Ignora modelo, pasos, guía, semilla y LoRAs. También sirve a otros agentes por `generar_imagen` al compartir el generador.
