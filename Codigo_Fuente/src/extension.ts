@@ -28,7 +28,9 @@ import {
   setMcpEnabled,
   setPluginEnabled,
   setSkillEnabled,
+  skillDeleteBlock,
 } from "./agents/catalog";
+import { deletePath, isWithin } from "./projectExplorer/operations";
 import { globalOpencodeDir, isSamePath, projectRoot } from "./agents/paths";
 import { desktopCodex, resolveCommand } from "./agents/executable";
 import { validateAgentName } from "./agents/validate";
@@ -188,6 +190,7 @@ import {
   codexContext,
   codexExplorer,
   codexInstructionsFile,
+  codexHome,
   codexMainModel,
   codexSubagents,
   createCodexAgent,
@@ -4417,7 +4420,73 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }
 
+  /** Ver o eliminar una skill: igual para los cuatro agentes, sobre la lista que pinta el Explorador. */
+  async function skillAction(
+    action: Extract<ExplorerAction, { type: "viewSkill" | "deleteSkill" }>
+  ): Promise<void> {
+    const skills = buildExplorerData().skills;
+    // La ruta del webview no se usa sin casarla con la lista.
+    const skill = skills.find(
+      (s) => s.name === action.name && s.scope === action.scope && s.filePath === action.filePath
+    );
+    if (!skill?.filePath) {
+      void vscode.window.showWarningMessage("No encuentro esa skill.");
+      refresh();
+      return;
+    }
+    if (action.type === "viewSkill") {
+      return openFile(skill.filePath);
+    }
+    const blocked = skillDeleteBlock(
+      skill.filePath,
+      codexHome(),
+      projectRoot(),
+      sessionAgent === "codex"
+    );
+    if (blocked) {
+      void vscode.window.showWarningMessage(blocked);
+      return;
+    }
+    const dir = path.dirname(skill.filePath);
+    // agy sigue enlaces y uniones al listar: ahí se quita el enlace, nunca lo que hay detrás.
+    const isLink = await fs.lstat(dir).then(
+      (s) => s.isSymbolicLink(),
+      () => false
+    );
+    const nested = skills.filter((s) => s.filePath && isWithin(dir, path.dirname(s.filePath)));
+    const detail = [
+      `Ámbito: ${skill.scope === "global" ? "global" : "proyecto"}`,
+      `Carpeta: ${dir}`,
+      isLink
+        ? "La carpeta es un enlace: solo se quita el enlace, el contenido de destino no se toca."
+        : "La carpeta va a la papelera.",
+      "Desaparece también para los demás agentes que lean esa carpeta (~/.agents/skills y ~/.claude/skills se comparten).",
+      ...(nested.length ? [`Dentro hay además otras skills: ${nested.map((s) => s.name).join(", ")}.`] : []),
+    ].join("\n\n");
+    const answer = await vscode.window.showWarningMessage(
+      `¿Eliminar la skill "${skill.name}"?`,
+      { modal: true, detail },
+      "Eliminar"
+    );
+    if (answer !== "Eliminar") {
+      return;
+    }
+    try {
+      await (isLink ? fs.unlink(dir) : deletePath(dir, true));
+    } catch (err) {
+      void vscode.window.showErrorMessage(
+        `No se pudo eliminar la skill: ${err instanceof Error ? err.message : String(err)}`
+      );
+      return;
+    }
+    void vscode.window.setStatusBarMessage(`Skill "${skill.name}" eliminada.`, 5000);
+    refresh();
+  }
+
   async function handleAction(action: ExplorerAction): Promise<void> {
+    if (action.type === "viewSkill" || action.type === "deleteSkill") {
+      return skillAction(action);
+    }
     if (sessionAgent !== "opencode") {
       const handled =
         sessionAgent === "claude"

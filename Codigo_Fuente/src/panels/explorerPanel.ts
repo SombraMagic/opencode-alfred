@@ -63,6 +63,8 @@ export type ExplorerAction =
   | { type: "activateAgent"; name: string }
   | { type: "toggleMcp"; name: string; scope: ExplorerScope }
   | { type: "toggleSkill"; name: string; scope: ExplorerScope; filePath?: string }
+  | { type: "viewSkill"; name: string; scope: ExplorerScope; filePath?: string }
+  | { type: "deleteSkill"; name: string; scope: ExplorerScope; filePath?: string }
   | { type: "togglePlugin"; name: string; scope: ExplorerScope }
   | { type: "addPlugin" }
   | { type: "setAutoAccept"; on: boolean }
@@ -91,6 +93,8 @@ const ACTION_TYPES = new Set<string>([
   "activateAgent",
   "toggleMcp",
   "toggleSkill",
+  "viewSkill",
+  "deleteSkill",
   "togglePlugin",
   "addPlugin",
   "setAutoAccept",

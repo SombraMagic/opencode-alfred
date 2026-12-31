@@ -226,6 +226,41 @@
     fillAgents(el.agentsGlobal, global, "Sin agentes globales.");
   }
 
+  /** Papelera de trazo, el mismo dibujo que `media/pizarraWorkflow.js`. */
+  function trashIcon() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    const attrs = {
+      viewBox: "0 0 24 24", width: "11", height: "11", fill: "none", stroke: "currentColor",
+      "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round",
+      "aria-hidden": "true", focusable: "false",
+    };
+    for (const [k, v] of Object.entries(attrs)) svg.setAttribute(k, v);
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6");
+    svg.appendChild(path);
+    return svg;
+  }
+
+  /** VER y eliminar de una skill. La confirmación del borrado la pide el host. */
+  function skillActions(item) {
+    const box = node("span", "entry-actions");
+    const button = (type, className, text, label) => {
+      const b = node("button", className, text);
+      b.type = "button";
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      b.addEventListener("click", () =>
+        act({ type, name: item.name, scope: item.scope, filePath: item.filePath })
+      );
+      box.appendChild(b);
+      return b;
+    };
+    button("viewSkill", "mini", "VER", "Ver " + item.name);
+    button("deleteSkill", "mini delete", undefined, "Eliminar " + item.name).appendChild(trashIcon());
+    return box;
+  }
+
   function catalogEntry(item, toggleType) {
     // Un item que no se alterna (skills de Claude, p. ej.) se pinta igual pero sin mando.
     const locked = item.toggleable === false;
@@ -268,6 +303,7 @@
     }
     main.appendChild(entryName);
     row.appendChild(main);
+    if (toggleType === "toggleSkill" && item.filePath) row.appendChild(skillActions(item));
 
     return row;
   }

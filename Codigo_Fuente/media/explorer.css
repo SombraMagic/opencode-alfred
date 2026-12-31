@@ -588,6 +588,27 @@
   outline-offset: 2px;
 }
 
+/* VER y eliminar de cada skill: no encogen, el que se recorta es el nombre. */
+.entry-actions {
+  flex: none;
+  display: flex;
+  gap: 3px;
+}
+
+.entry .mini {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 3px;
+}
+
+.entry .mini.delete:hover,
+.entry .mini.delete:focus-visible {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
 /* Fila que no se alterna: el interruptor queda de testigo y no invita al clic. */
 .entry.static,
 .entry.static .switch {

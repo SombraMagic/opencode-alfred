@@ -3,8 +3,9 @@ import { existsSync, type Dirent } from "fs";
 import * as os from "os";
 import * as path from "path";
 import { applyEdits, FormattingOptions, modify, parse as parseJsonc, ParseError } from "jsonc-parser";
-import { expandHome, fileExists, globalOpencodeDir, projectRoot } from "./paths";
+import { expandHome, fileExists, globalOpencodeDir, isSamePath, projectRoot } from "./paths";
 import { parseAgentFile } from "./parser";
+import { isWithin } from "../projectExplorer/operations";
 
 export type ConfigScope = "global" | "project";
 
@@ -581,6 +582,45 @@ async function pluginSkillRoots(): Promise<string[]> {
     return [];
   }
   return findNamedDirs(base, "skills", 8, 5000);
+}
+
+/** Raíces de `skills/list` (comprobadas con codex-cli 0.180): las del usuario y las del proyecto hasta el `.git`. */
+function codexSkillRoots(codexDir: string, project: string | undefined): string[] {
+  const out = [path.join(codexDir, "skills"), path.join(os.homedir(), ".agents", "skills")];
+  for (let dir = project; dir; dir = path.dirname(dir)) {
+    out.push(path.join(dir, ".codex", "skills"), path.join(dir, ".agents", "skills"));
+    if (existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) {
+      break;
+    }
+  }
+  return out;
+}
+
+/** Por qué no se puede borrar la carpeta de una skill; `undefined` si se puede. */
+export function skillDeleteBlock(
+  filePath: string,
+  codexDir: string,
+  project: string | undefined,
+  codex: boolean
+): string | undefined {
+  const dir = path.dirname(filePath);
+  if (path.basename(filePath).toLowerCase() !== "skill.md" || path.basename(dir).toLowerCase() === "skills") {
+    // Un SKILL.md suelto en la raíz `skills` se llevaría por delante todas las demás.
+    return "No se puede eliminar: la skill no tiene carpeta propia.";
+  }
+  const plugins = [path.join(os.homedir(), ".cache", "opencode", "packages"), path.join(codexDir, "plugins")];
+  if (plugins.some((root) => isWithin(root, dir))) {
+    return "Esta skill viene de un plugin: se quita desinstalando el plugin.";
+  }
+  // Con `skills.paths`, una carpeta con SKILL.md puede ser un proyecto entero.
+  if ([project, os.homedir()].some((p) => p && (isSamePath(dir, p) || isWithin(dir, p)))) {
+    return `No se puede eliminar: la carpeta contiene el proyecto o tu carpeta personal. Está en ${dir}.`;
+  }
+  // Codex entrega la ruta con los enlaces ya resueltos: fuera de sus raíces es que venía enlazada.
+  if (codex && !codexSkillRoots(codexDir, project).some((root) => isWithin(root, dir))) {
+    return `Esta skill está enlazada desde otra carpeta: quita el enlace a mano. Está en ${dir}.`;
+  }
+  return undefined;
 }
 
 async function ensureScopeConfig(scope: ConfigScope): Promise<string> {
